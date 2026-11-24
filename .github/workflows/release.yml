@@ -2,19 +2,41 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to build (ignored for tag releases)"
+        required: true
+        type: string
+        default: "Portable"
 permissions:
   contents: write
 jobs:
   release:
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     runs-on: windows-latest
     env:
       # Signing is skipped until the SignPath secret exists, so releases keep working.
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
+      - name: Read application version
+        id: version
+        shell: pwsh
+        run: |
+          $content = Get-Content Cargo.toml -Raw
+          if ($content -match '(?m)^\[package\][\s\S]*?^version\s*=\s*"([^"]+)"') {
+            $v = $Matches[1]
+            "version=$v" >> $env:GITHUB_OUTPUT
+            Write-Host "Building Nock version $v"
+          } else {
+            throw "Could not read package version from Cargo.toml"
+          }
       - run: cargo build --release
-
       # Sign nock.exe first, so the installer packages the signed copy.
       - name: Upload unsigned nock.exe
         if: env.SIGNPATH_API_TOKEN != ''
@@ -44,7 +66,7 @@ jobs:
         shell: pwsh
         run: |
           choco install innosetup --no-progress -y
-          $v = "${{ github.ref_name }}".TrimStart('v')
+          $v = "${{ steps.version.outputs.version }}"
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$v" installer\nock.iss
       - name: Upload unsigned installer
         if: env.SIGNPATH_API_TOKEN != ''
@@ -73,9 +95,22 @@ jobs:
       - name: Name the no-install version clearly
         shell: pwsh
         run: |
-          $v = "${{ github.ref_name }}".TrimStart('v')
+          $v = "${{ steps.version.outputs.version }}"
           Copy-Item target\release\nock.exe "Nock-portable-$v.exe"
-      - uses: softprops/action-gh-release@v2
+      - name: Upload manual build artifacts
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nock-manual-build-${{ github.run_number }}
+          path: |
+            installer/Output/NockSetup-*.exe
+            Nock-portable-*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
         with:
           files: |
             installer/Output/NockSetup-*.exe
@@ -83,7 +118,7 @@ jobs:
           body: |
             **Most people: download `NockSetup-...exe` (the installer).** It adds Nock to the Start menu, can start with Windows, and updates itself from the tray menu.
 
-            **Don't want to install? Use `Nock-portable-...exe`.** Put it in a folder you'll keep and run it. No Start menu entry beyond the one Nock adds itself, and it can update itself from the tray menu too.
+            **Portable (no installation): download `Nock-portable-...exe`.** Run it directly. Settings are stored alongside the executable when writable, or in `%APPDATA%\Nock` otherwise.
 
             **Linux (preview): use `nock_...amd64.deb` or `nock-...-x86_64-linux.tar.gz`.** Needs an X11 session (or XWayland) and the DejaVu Sans font. The `.deb` installs with `sudo apt install ./nock_...amd64.deb`; the tarball installs for your user with `./install.sh`. It is a preview, with fewer features and far less testing than the Windows version. See the README for what is missing.
           generate_release_notes: true
@@ -94,11 +129,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release
       - name: Build packages
-        run: packaging/linux/package.sh "${{ github.ref_name }}"
+        run: packaging/linux/package.sh "${{ needs.release.outputs.version }}"
+      - name: Upload Linux manual build artifacts
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nock-linux-manual-build-${{ github.run_number }}
+          path: |
+            packaging/linux/out/nock_*_amd64.deb
+            packaging/linux/out/nock-*-x86_64-linux.tar.gz
+          if-no-files-found: error
+          retention-days: 7
       - uses: softprops/action-gh-release@v2
+        if: github.event_name == 'push'
         with:
           files: |
             packaging/linux/out/nock_*_amd64.deb

@@ -1673,11 +1673,19 @@ pub fn shell_icon(parse_name: &str) -> Option<HICON> {
 }
 
 /// Where the Start Menu shortcut lives (per user, so no admin rights are needed).
+/// Where the Start Menu shortcut lives (per user, so no admin rights are needed).
 fn start_menu_link() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("APPDATA")?;
-    Some(std::path::PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs\Nock.lnk"))
-}
+    if crate::store::is_portable() {
+        return None;
+    }
 
+    let base = std::env::var_os("APPDATA")?;
+
+    Some(
+        std::path::PathBuf::from(base)
+            .join(r"Microsoft\Windows\Start Menu\Programs\Nock.lnk")
+    )
+}
 /// Add (or remove) a Start Menu shortcut so typing "Nock" in Windows search finds it. A
 /// plain .exe is invisible to search; a shortcut in this folder is what makes an app
 /// "installed". Rewritten at every start so it follows the exe if it is moved.

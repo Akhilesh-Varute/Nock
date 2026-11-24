@@ -3,31 +3,94 @@
 //!   apps.txt    – pinned launcher entries, one per line:  Name|target|optional args
 //!   todos.txt   – the to-do list, one per line:           0|text   (1 = done)
 
+
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+
+/// Whether this executable is running in portable mode.
+pub(crate) fn is_portable() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.file_name().map(|name| {
+            name.to_string_lossy()
+                .to_ascii_lowercase()
+                .contains("portable")
+        }))
+        .unwrap_or(false)
+}
+
+/// Carry settings over from earlier working names, once.
+fn migrate_legacy_dir(base: &Path, destination: &Path) {
+    if destination.exists() {
+        return;
+    }
+
+    for old in ["Islet", "Notch"] {
+        let old_dir = base.join(old);
+
+        if old_dir.is_dir() && fs::rename(&old_dir, destination).is_ok() {
+            break;
+        }
+    }
+}
 
 pub fn data_dir() -> PathBuf {
+    let exe_path = std::env::current_exe().ok();
+
     #[cfg(windows)]
-    let base = std::env::var_os("APPDATA").map(PathBuf::from);
+    let base = if is_portable() {
+        exe_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+    } else {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+    };
+
     #[cfg(not(windows))]
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
-    let base = base.unwrap_or_else(|| PathBuf::from("."));
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|h| PathBuf::from(h).join(".local/share"))
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+
     let d = base.join("Nock");
-    // Settings from earlier working names are carried over once.
-    if !d.exists() {
-        for old in ["Islet", "Notch"] {
-            let o = base.join(old);
-            if o.exists() {
-                let _ = fs::rename(&o, &d);
-                break;
-            }
+
+    migrate_legacy_dir(&base, &d);
+
+    if fs::create_dir_all(&d).is_ok() {
+        return d;
+    }
+
+    // Portable installations may reside in read-only directories.
+    // Fall back to the normal per-user data directory on Windows.
+    #[cfg(windows)]
+    {
+        let fallback_base = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+
+        let fallback = fallback_base.join("Nock");
+
+        if fallback != d {
+            migrate_legacy_dir(&fallback_base, &fallback);
+            let _ = fs::create_dir_all(&fallback);
+            return fallback;
         }
     }
-    let _ = fs::create_dir_all(&d);
+
+    // Last resort: return the primary path even if creation failed.
+    // Individual persistence operations already handle I/O errors.
     d
 }
+
+
 
 pub fn apps_path() -> PathBuf {
     data_dir().join("apps.txt")
