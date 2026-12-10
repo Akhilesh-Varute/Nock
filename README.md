@@ -35,7 +35,7 @@ Written in Rust. No webview, no framework, no runtime. One small <code>.exe</cod
 
 Download **`NockSetup-<version>.exe`** from the [latest release](../../releases/latest) and run it. It installs just for you (no admin rights), adds Nock to the Start menu so you can find it by searching "Nock", and can start it with Windows. Uninstall it from Windows Settings → Apps like any other app.
 
-Nock is not code-signed yet, so Windows may show a "Windows protected your PC" note (**More info → Run anyway**), and a PC with Smart App Control on may block it outright. See [Smart App Control](#windows-says-smart-app-control-blocked-an-app) for the fix.
+Releases from v0.13.2 on are code-signed (see [Code signing policy](#code-signing-policy)). Older, unsigned versions may show a "Windows protected your PC" note (**More info → Run anyway**); see [Smart App Control](#windows-says-smart-app-control-blocked-an-app).
 
 Prefer no installer? The same release also has **`Nock-portable-<version>.exe`**: put it in a folder you will keep and run it. (Nock adds its own Start menu shortcut when it runs, so search finds it either way; tray → *Show in Start menu and search* turns that off.)
 
@@ -188,7 +188,7 @@ The notch resizes with its usual squash-and-stretch when an extra appears or goe
 
 ## Windows says "Smart App Control blocked an app"
 
-Nock is not code-signed yet, so Windows 11 machines with **Smart App Control** switched on refuse to run it (the app is safe; Windows only blocks programs from publishers it doesn't know). Machines where it is off, which is most of them, only show the usual SmartScreen note ("Windows protected your PC"): click **More info → Run anyway**. If Smart App Control is on, you can turn it off in Windows Security → App & browser control → Smart App Control settings, or build and run in a different environment. You can read all of the source here before running anything.
+Versions before v0.13.2 were not code-signed, so Windows 11 machines with **Smart App Control** on may refuse to run them, and other PCs show the SmartScreen note "Windows protected your PC" (**More info → Run anyway**). The fix is to download the [latest release](../../releases/latest), which is signed. Please don't turn Smart App Control off for Nock: it protects you from other apps too.
 
 ## Buddy
 
@@ -299,6 +299,17 @@ It is a native Rust program with no web view and no background polling, so it av
 ## Contributing
 
 Issues and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Looking for something to work on? See [GOOD_FIRST_ISSUES.md](GOOD_FIRST_ISSUES.md). Version history is in [CHANGELOG.md](CHANGELOG.md).
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- Committers and reviewers: [Akhilesh Varute](https://github.com/Akhilesh-Varute)
+- Approvers: [Akhilesh Varute](https://github.com/Akhilesh-Varute)
+
+Only release builds made by this repository's GitHub Actions workflow from a version tag are signed, and each signing request is approved by hand. Contributions from other people are reviewed before they are merged.
+
+**Privacy:** this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. See the [privacy policy](https://nock.akhileshvarute.me/privacy) for details.
 
 ## License
 
