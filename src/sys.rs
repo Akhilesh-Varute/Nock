@@ -1201,9 +1201,33 @@ pub fn send_ctrl_v() {
     }
 }
 
+// ---------------------------------------------------------- store package
+
+/// True when Nock runs from its Microsoft Store (MSIX) package. The Store then handles
+/// updates, the Start menu entry and start-up, so the plain-exe ways are skipped.
+pub fn is_packaged() -> bool {
+    static PACKAGED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PACKAGED.get_or_init(|| {
+        use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+        let mut len = 0u32;
+        // APPMODEL_ERROR_NO_PACKAGE (15700) when unpackaged, ERROR_INSUFFICIENT_BUFFER when packaged
+        let rc = unsafe { GetCurrentPackageFullName(&mut len, None) };
+        rc != WIN32_ERROR(15700)
+    })
+}
+
+/// The start-up task declared in the package manifest (`TaskId="NockStartup"`).
+fn startup_task() -> Option<windows::ApplicationModel::StartupTask> {
+    windows::ApplicationModel::StartupTask::GetAsync(&HSTRING::from("NockStartup")).ok()?.join().ok()
+}
+
 // ---------------------------------------------------------------- autostart
 
 pub fn autostart_enabled() -> bool {
+    if is_packaged() {
+        use windows::ApplicationModel::StartupTaskState as S;
+        return startup_task().and_then(|t| t.State().ok()).is_some_and(|s| s == S::Enabled || s == S::EnabledByPolicy);
+    }
     unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -1218,6 +1242,17 @@ pub fn autostart_enabled() -> bool {
 }
 
 pub fn set_autostart(on: bool) {
+    if is_packaged() {
+        // a packaged app cannot use the Run key (its registry writes are private)
+        if let Some(t) = startup_task() {
+            if on {
+                let _ = t.RequestEnableAsync().and_then(|o| o.join());
+            } else {
+                let _ = t.Disable();
+            }
+        }
+        return;
+    }
     unsafe {
         let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
         if on {
@@ -1696,6 +1731,10 @@ pub fn sync_start_menu(on: bool) {
     use windows::core::Interface;
     use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    // the Store package has its own Start menu entry
+    if is_packaged() {
+        return;
+    }
     let Some(lnk) = start_menu_link() else { return };
     if !on {
         let _ = std::fs::remove_file(&lnk);

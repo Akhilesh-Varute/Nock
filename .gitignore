@@ -3,3 +3,6 @@ Cargo.lock.bak
 *.zip
 installer/Output/
 packaging/linux/out/
+
+# Microsoft Store package built by packaging/msix/build.ps1
+Nock-msix-*.msix

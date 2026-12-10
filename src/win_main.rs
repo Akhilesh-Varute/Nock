@@ -558,6 +558,10 @@ fn on_tray(hwnd: HWND, a: &mut App, lp: LPARAM) {
                 sys::sync_start_menu(a.cfg.start_menu);
             }
             4 => sys::open(&store::data_dir().to_string_lossy(), ""),
+            15 if sys::is_packaged() => {
+                // Store policy: a Store app is updated only by the Store
+                MessageBoxW(Some(hwnd), w!("Nock updates itself through the Microsoft Store."), w!("Nock"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+            }
             15 => sys::check_update(hwnd.0 as isize),
             20..=29 => a.set_buddy((cmd.0 - 20) as u8),
             90..=94 => a.set_idle_glance((cmd.0 - 90) as u8),
