@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: AkhileshVarute.Nock
+PackageVersion: 0.13.2
+InstallerLocale: en-US
+MinimumOSVersion: 10.0.0.0
+InstallerType: inno
+Scope: user
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/Akhilesh-Varute/Nock/releases/download/v0.13.2/NockSetup-0.13.2.exe
+  InstallerSha256: BF251919D7F383D8F36760FEC1DEF58FCD19E30E70A2552D445AA5FC89FDE87B
+ManifestType: installer
+ManifestVersion: 1.6.0
+
+
+
+
+
