@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy - Nock</title>
+<meta name="description" content="Nock's privacy policy: Nock collects nothing, has no accounts, ads or tracking, and keeps your data on your PC.">
+<link rel="canonical" href="https://nock.akhileshvarute.me/privacy">
+<meta name="theme-color" content="#0a0a0b">
+<link rel="icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Epilogue:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+<style>
+  .doc { max-width: 760px; margin: 0 auto; padding: 56px 20px 72px; }
+  .doc .back { font: 600 14px/1 var(--body); text-decoration: none; color: var(--dim); }
+  .doc .back:hover { color: var(--ink); }
+  .doc h1 { font: 400 clamp(44px, 8vw, 84px)/.95 var(--display); text-transform: uppercase; margin: 28px 0 8px; }
+  .doc .updated { color: var(--dim); font-size: 15px; margin: 0 0 36px; }
+  .doc .lead { font-size: 21px; line-height: 1.45; font-weight: 500; margin: 0 0 40px; }
+  .doc h2 { font: 700 22px/1.25 var(--body); text-transform: none; margin: 40px 0 10px; }
+  .doc p, .doc li { margin: 0 0 12px; }
+  .doc ul { padding-left: 22px; margin: 0 0 12px; }
+  .doc code { font: 500 .88em var(--mono); background: rgba(10,10,11,.07); padding: 1px 5px; border-radius: 4px; }
+  .doc a { text-underline-offset: 3px; }
+</style>
+</head>
+<body>
+
+<main class="doc">
+  <a class="back" href="./">&larr; Nock</a>
+  <h1>Privacy policy</h1>
+  <p class="updated">Last updated: 10 December 2026</p>
+
+  <p class="lead">Nock collects nothing. There are no accounts, no ads, no analytics and no tracking. Everything Nock keeps stays on your PC, and nothing is sent to me or to anyone else.</p>
+
+  <h2>Who this is from</h2>
+  <p>Nock is a free, open-source app (MIT licence) made by Akhilesh Varute. This policy covers the Nock app for Windows and Linux, including the version in the Microsoft Store, and this website. You can read every line of Nock's code on <a href="https://github.com/Akhilesh-Varute/Nock">GitHub</a>.</p>
+
+  <h2>What Nock reads on your PC</h2>
+  <p>To show its notch, panel and top bar, Nock reads information from Windows while it runs. It uses this only to show it to you, on your screen:</p>
+  <ul>
+    <li><b>Now playing:</b> the song or video title, artist and artwork from apps that report media to Windows.</li>
+    <li><b>System status:</b> battery, Wi-Fi networks, Bluetooth devices, volume, brightness, CPU and memory use, and whether the microphone is in use.</li>
+    <li><b>Clipboard:</b> text you copy, so the Clipboard tab can show recent items. Nock skips anything an app marks as private (for example, password managers that use the Windows clipboard exclusion marker), but apps that don't use that marker are not skipped.</li>
+    <li><b>Active app name:</b> shown on the top bar.</li>
+  </ul>
+
+  <h2>What Nock saves, and where</h2>
+  <p>Nock saves your settings and a few lists as plain text files in your own user folder (on Windows, <code>%APPDATA%\Nock</code>). They never leave your PC:</p>
+  <ul>
+    <li>Settings (<code>config.ini</code>), including a calendar link if you add one.</li>
+    <li>Your to-do list, focus minutes, game high scores, app shortcuts and Shelf files list.</li>
+    <li><b>Pinned clipboard items</b>, if you pin any. These are stored as plain, unencrypted text, so don't pin passwords or other secrets. Clipboard history you don't pin is kept in memory only and is gone when Nock closes.</li>
+    <li>Small troubleshooting logs (for example <code>crash.log</code>) that stay on your PC. They are only shared if you choose to attach them to a bug report.</li>
+  </ul>
+  <p>To delete everything, quit Nock and delete that folder. Uninstalling the Microsoft Store version also removes its data.</p>
+
+  <h2>When Nock goes online</h2>
+  <p>Nock does not connect to the internet in the background. It goes online only for these, and only directly to the service named:</p>
+  <ul>
+    <li><b>Calendar:</b> if you add a calendar link (iCal), Nock downloads that calendar from the address you gave, to show upcoming meetings. Nothing is sent back.</li>
+    <li><b>Updates:</b> when you choose <i>Check for updates</i>, the Windows installer and portable versions ask GitHub for the latest version number and, if you agree, download it from GitHub. The Microsoft Store version is updated by the Store instead.</li>
+    <li><b>Links you open:</b> when you click a link (for example a copied link or a meeting button), it opens in your browser.</li>
+  </ul>
+  <p>Those services (your calendar provider and GitHub) see a normal web request from your PC, such as your IP address, under their own privacy policies. Nock doesn't send them anything about you.</p>
+
+  <h2>Sharing and selling</h2>
+  <p>I don't collect your data, so I don't share it or sell it.</p>
+
+  <h2>Children</h2>
+  <p>Nock is a general utility and doesn't collect personal information from anyone, including children.</p>
+
+  <h2>This website</h2>
+  <p>This website has no analytics, ads or cookies of its own. It loads fonts from Google Fonts, and it is hosted on Cloudflare, which processes normal request data (such as IP addresses) to serve and protect the site.</p>
+
+  <h2>Changes</h2>
+  <p>If this policy changes, the new version will be posted on this page with a new date. The full history is public in the <a href="https://github.com/Akhilesh-Varute/Nock/commits/main/docs/privacy.html">GitHub repository</a>.</p>
+
+  <h2>Contact</h2>
+  <p>Questions? Open an issue on <a href="https://github.com/Akhilesh-Varute/Nock/issues">GitHub</a>.</p>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Made by <a href="https://akhileshvarute.me/">Akhilesh Varute</a>. MIT licensed.</span>
+    <span><a href="./">Home</a> / <a href="https://github.com/Akhilesh-Varute/Nock">Source</a> / <a href="https://github.com/Akhilesh-Varute/Nock/issues">Report a bug or idea</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
