@@ -117,6 +117,10 @@ const T_EYES: usize = 21;
 const T_DOTS: usize = 22;
 /// One-shot, rare (3 to 8 minutes): the next buddy peek over the notch.
 const T_BPEEK: usize = 23;
+/// fires once after media pauses, so the idle pill goes back to the clock
+const T_MPAUSE: usize = 24;
+/// how long a paused track keeps the idle pill before the clock returns
+const MEDIA_PAUSE_GRACE_MS: u32 = 5000;
 /// How long a peek lasts, seconds.
 const PEEK_SECS: f32 = 1.5;
 
@@ -277,6 +281,8 @@ pub struct App {
     pub page_t: f32,
     /// waiting for the player to load the track a Previous / Next press asked for
     pub skip: Option<Skip>,
+    /// when the current track stopped playing (None while it plays)
+    pub media_paused_at: Option<Instant>,
     /// a window covers the notch (only tracked with the smart-hide option)
     smart_hit: bool,
     /// opacity of the notch and bar while they fade in or out, and where that is heading
@@ -480,6 +486,7 @@ impl App {
             prev_page: Page::Media,
             page_t: 1.0,
             skip: None,
+            media_paused_at: None,
             smart_hit: false,
             fade: 1.0,
             fade_to: 1.0,
@@ -647,8 +654,10 @@ impl App {
         self.update_reserve();
     }
 
+    /// A track worth showing on the idle pill: playing, or paused only a moment ago.
     pub fn has_media(&self) -> bool {
         self.mstate.has_track()
+            && (self.mstate.playing || self.media_paused_at.is_none_or(|t| t.elapsed().as_millis() < MEDIA_PAUSE_GRACE_MS as u128))
     }
     pub fn timer_running(&self) -> bool {
         self.timer_start.is_some()
@@ -1079,6 +1088,14 @@ impl App {
             T_WATER => self.water_reminder(),
             T_EYES => self.eye_reminder(),
             T_BPEEK => self.on_peek_timer(),
+            T_MPAUSE => {
+                self.kill_timer(T_MPAUSE);
+                self.retarget();
+                self.sync_timers();
+                if self.anim_ms == 0 {
+                    self.render();
+                }
+            }
             T_DOTS => {
                 self.kill_timer(T_DOTS);
                 self.cycle_until = None;
@@ -2247,6 +2264,13 @@ impl App {
             self.load_art();
         }
         let started = st.playing && !self.mstate.playing;
+        if st.playing {
+            self.media_paused_at = None;
+            self.kill_timer(T_MPAUSE);
+        } else if self.media_paused_at.is_none() {
+            self.media_paused_at = Some(Instant::now());
+            self.set_timer(T_MPAUSE, MEDIA_PAUSE_GRACE_MS + 50);
+        }
         self.mstate = st;
         if self.skip_done() {
             self.skip = None;
@@ -2799,7 +2823,7 @@ fn clip_hint(t: &str) -> Option<Hint> {
         return hint("Colour copied", None, Some(c));
     }
     let b = t.as_bytes();
-    if t.len() > 3 && b[0].is_ascii_alphabetic() && &t[1..3] == ":\\" && !t.contains('\n') && !t.contains('"') {
+    if t.len() > 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\" && !t.contains('\n') && !t.contains('"') {
         return hint("Path copied", Some(AlertAct::Reveal(t.to_string())), None);
     }
     None
@@ -2881,6 +2905,14 @@ fn delete_word(buf: &mut Vec<u16>) {
 #[cfg(test)]
 mod smart_tests {
     use super::*;
+
+    #[test]
+    fn clip_hint_survives_unicode() {
+        // a multibyte char right after an ASCII letter used to panic (#56)
+        assert!(clip_hint("aé text").is_none());
+        assert!(clip_hint("Cé\\x").is_none());
+        assert!(clip_hint("C:\\Users\\é").is_some());
+    }
 
     #[test]
     fn ctrl_backspace_deletes_a_word() {

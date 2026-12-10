@@ -922,15 +922,24 @@ pub fn wifi_join_new_async(hwnd: isize, ssid: String, auth: String, key: Option<
         let path = std::env::temp_dir().join(format!("nock-wlan-{}.xml", std::process::id()));
         let wrote = std::fs::write(&path, xml).is_ok();
         let mut ok = false;
-        if wrote {
-            netsh(&format!("wlan add profile filename=\"{}\" user=current", path.display()));
+        // netsh treats * and ? in a profile name as wildcards, and a quote would
+        // break out of the argument: never pass such an SSID to `delete profile`
+        let safe = !ssid.contains(['*', '?', '"']);
+        if wrote && safe {
+            let added = netsh(&format!("wlan add profile filename=\"{}\" user=current", path.display()));
             let _ = std::fs::remove_file(&path);
-            netsh(&format!("wlan connect name=\"{ssid}\" ssid=\"{ssid}\""));
-            ok = wifi_wait_connected(&ssid);
-            if !ok {
-                // do not keep a profile with a wrong password
-                netsh(&format!("wlan delete profile name=\"{ssid}\""));
+            // netsh names the profile only when it was added
+            let added = added.contains(&ssid);
+            if added {
+                netsh(&format!("wlan connect name=\"{ssid}\" ssid=\"{ssid}\""));
+                ok = wifi_wait_connected(&ssid);
+                if !ok {
+                    // do not keep the profile this attempt created with a wrong password
+                    netsh(&format!("wlan delete profile name=\"{ssid}\""));
+                }
             }
+        } else if wrote {
+            let _ = std::fs::remove_file(&path);
         }
         let text = if ok {
             format!("Connected to {ssid}")
@@ -1122,8 +1131,10 @@ pub fn clipboard_text(hwnd: HWND) -> Option<String> {
             if p.is_null() {
                 return None;
             }
+            // never read past the allocation, even if the data is not terminated
+            let cap = (GlobalSize(g) / 2).min(20_000);
             let mut len = 0usize;
-            while *p.add(len) != 0 && len < 20_000 {
+            while len < cap && *p.add(len) != 0 {
                 len += 1;
             }
             let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));

@@ -110,6 +110,8 @@ Settings → Personalization → Taskbar → Taskbar behaviors → **Automatical
 | `Ctrl+Alt+H` / tray → *Hide notch* | Tucks the notch away completely; press again (or `Ctrl+Alt+N`, or click the tray icon) to bring it back |
 | Tray icon | All the settings below |
 
+On keyboard layouts that type with **AltGr** (AltGr is Ctrl+Alt on Windows), set `hotkeys=2` in `config.ini` to use `Ctrl+Shift+Alt` instead, or `hotkeys=0` to turn the shortcuts off.
+
 The pill itself reacts: it squishes when you click it, does a quick squash-and-stretch when the pointer arrives, the active tab's highlight slides between tabs, hover highlights fade in and out, animation is paced to your screen's refresh rate, glows with the music (following the real output level), gives a heartbeat flash when you copy a link, and bursts into confetti when the focus timer ends.
 
 ### Pages (tab row at the top)
