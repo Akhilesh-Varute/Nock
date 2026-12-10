@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.1
+
+- Fixed a crash when copying some non-English text (for example accented letters right after a drive letter).
+- Joining a new Wi-Fi network that fails no longer risks removing other saved networks.
+- Safer clipboard reading, and the meeting join button now only accepts real Zoom, Meet, Teams and Webex addresses.
+- The idle notch goes back to the clock 5 seconds after media is paused, instead of showing the paused track forever (#63).
+- New `hotkeys` setting in `config.ini`: `2` uses Ctrl+Shift+Alt so AltGr+N, T and H keep typing characters like ñ, `0` turns the shortcuts off; `1` (default) keeps Ctrl+Alt (#59).
+
 ## 0.13.0
 
 - Linux preview (X11 / XWayland): the pill, the nine tabs (Media through MPRIS, Controls, Today, Stats, Clipboard, Shelf, Apps, Games, Power) and the top bar with Wi-Fi, Bluetooth, sound, brightness, battery and calendar dropdowns. Packaged as a `.deb` and a user-level tarball; CI builds, tests and smoke-tests both. Not yet on Linux: game sounds, smart pill alerts, reminders, tray menu, buddy and scenes.
