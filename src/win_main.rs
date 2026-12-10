@@ -157,25 +157,19 @@ fn main() -> Result<()> {
         }
 
         let _ = AddClipboardFormatListener(hwnd);
-        let _ = RegisterHotKey(
-            Some(hwnd),
-            1,
-            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-            'N' as u32,
-        );
-        // Ctrl+Alt+T: quick-add a to-do from anywhere
-        let _ = RegisterHotKey(
-            Some(hwnd),
-            3,
-            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-            'T' as u32,
-        );
-        let _ = RegisterHotKey(
-            Some(hwnd),
-            2,
-            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-            'H' as u32,
-        );
+        // AltGr arrives as Ctrl+Alt, so layouts that type with AltGr+N/T/H can
+        // pick Ctrl+Shift+Alt (hotkeys=2) or turn the shortcuts off (hotkeys=0)
+        let mods = match app().map_or(1, |a| a.cfg.hotkeys) {
+            0 => None,
+            2 => Some(MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_NOREPEAT),
+            _ => Some(MOD_CONTROL | MOD_ALT | MOD_NOREPEAT),
+        };
+        if let Some(mods) = mods {
+            // 1: pin, 3: quick-add a to-do from anywhere, 2: hide
+            for (id, key) in [(1, 'N'), (3, 'T'), (2, 'H')] {
+                let _ = RegisterHotKey(Some(hwnd), id, mods, key as u32);
+            }
+        }
         let _ = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,

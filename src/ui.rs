@@ -170,7 +170,7 @@ fn draw_collapsed(a: &App, w: f32, ca: f32) {
         return;
     }
 
-    if m.has_track() {
+    if a.has_media() {
         let ar = Rect::new(8.0, (ch - 22.0) / 2.0, 22.0, 22.0);
         match &a.art {
             Some(bmp) => g.draw_bitmap(bmp, ar, 6.0, ca),
@@ -277,7 +277,7 @@ fn draw_collapsed(a: &App, w: f32, ca: f32) {
     if timer && a.cfg.idle_focus_bar {
         draw_focus_line(a, w, ch, ca);
     }
-    if a.cfg.state_dot && !m.has_track() {
+    if a.cfg.state_dot && !a.has_media() {
         draw_state_dot(a, ch, ca);
     }
     if let Some(k) = a.peek_k() {

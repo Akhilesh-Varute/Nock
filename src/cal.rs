@@ -69,7 +69,10 @@ fn meeting_link(text: &str) -> Option<String> {
         let tail = &rest[i..];
         let end = tail.find(|c: char| c.is_whitespace() || matches!(c, '\\' | '<' | '>' | '"')).unwrap_or(tail.len());
         let url = &tail[..end];
-        if HOSTS.iter().any(|h| url.contains(h)) {
+        // the real host: after the scheme and any `user@`, before the path or port
+        let auth = url[8..].split(['/', '?', '#']).next().unwrap_or("");
+        let host = auth.rsplit('@').next().unwrap_or("").split(':').next().unwrap_or("").to_ascii_lowercase();
+        if HOSTS.iter().any(|h| host == *h || host.ends_with(&format!(".{h}"))) {
             return Some(url.to_string());
         }
         rest = &tail[8..];
@@ -307,5 +310,14 @@ END:VCALENDAR\r\n";
         assert_eq!(ev.iter().find(|e| e.title == "Standup").map(|e| e.start), Some(now));
         assert!(soon(&ev, now - 120).is_some_and(|e| e.title == "Standup"));
         assert!(soon(&ev, now - 600).is_none());
+    }
+
+    #[test]
+    fn meeting_link_checks_the_host() {
+        assert_eq!(meeting_link("go https://us02web.zoom.us/j/1 now").as_deref(), Some("https://us02web.zoom.us/j/1"));
+        assert_eq!(meeting_link("https://evil.example/zoom.us/j/1"), None);
+        assert_eq!(meeting_link("https://zoom.us.evil.example/j/1"), None);
+        assert_eq!(meeting_link("https://zoom.us@evil.example/j/1"), None);
+        assert_eq!(meeting_link("https://notzoom.us/j/1"), None);
     }
 }
