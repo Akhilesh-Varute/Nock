@@ -4,6 +4,8 @@ on:
     tags: ["v*"]
 permissions:
   contents: write
+  # SignPath reads the workflow run and its artifacts to verify where the build came from
+  actions: read
 jobs:
   release:
     runs-on: windows-latest
