@@ -360,11 +360,11 @@
 
 <section class="blk dark" id="honest">
   <div class="wrap">
-    <h2 class="reveal">Windows will side-eye it.</h2>
-    <p class="p reveal">Nock isn't code-signed yet, so Windows doesn't know me. That's all the warning means. The source is public, so you can read it before you run anything.</p>
+    <h2 class="reveal">Signed. Still readable.</h2>
+    <p class="p reveal">From v0.13.2 on, Nock is code-signed, so Windows knows who made it. The certificate is from SignPath Foundation, which signs open-source projects for free. The source is still public, so you can read it before you run anything.</p>
     <div class="steps">
-      <div class="step reveal"><b>"Windows protected your PC"</b><p>Click <b style="display:inline;font-size:inherit">More info</b>, then <b style="display:inline;font-size:inherit">Run anyway</b>. That's the usual SmartScreen note.</p></div>
-      <div class="step reveal"><b>Smart App Control on?</b><p>It blocks unsigned apps outright. <a href="https://github.com/Akhilesh-Varute/Nock#windows-says-smart-app-control-blocked-an-app">The README has the fix.</a></p></div>
+      <div class="step reveal"><b>Signed by SignPath Foundation</b><p>The installer and the portable app both carry a valid signature. Right-click the file, open <b style="display:inline;font-size:inherit">Properties</b>, then <b style="display:inline;font-size:inherit">Digital Signatures</b> to see it. <a href="https://github.com/Akhilesh-Varute/Nock#code-signing-policy">Code signing policy.</a></p></div>
+      <div class="step reveal"><b>Still a blue warning?</b><p>SmartScreen can be cautious with a new release for a few days, until enough people have run it. Click <b style="display:inline;font-size:inherit">More info</b>: it now names the publisher. Please don't turn Smart App Control off.</p></div>
       <div class="step reveal"><b>Don't trust it? Good.</b><p>It's MIT licensed and small enough to read. <a href="https://github.com/Akhilesh-Varute/Nock">Go look.</a></p></div>
     </div>
   </div>
