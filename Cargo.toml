@@ -20,6 +20,9 @@ windows-numerics = "0.3"
 windows-core = "0.62"
 windows = { version = "0.62.2", features = [
   "Win32_Foundation",
+  "Win32_Storage_Packaging_Appx",
+  "ApplicationModel",
+  "Foundation",
   "Win32_Graphics_Direct2D",
   "Win32_Graphics_Direct2D_Common",
   "Win32_Graphics_Dwm",

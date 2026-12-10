@@ -70,6 +70,25 @@ jobs:
         shell: pwsh
         run: Copy-Item signed\setup\NockSetup-*.exe installer\Output\ -Force
 
+      # Microsoft Store package. Unsigned on purpose: the Store signs it after upload.
+      # Kept as a workflow artifact (not a release file), since an unsigned .msix can't be
+      # installed outside the Store. Skipped until the repo variables are set (Settings >
+      # Secrets and variables > Actions > Variables) from Partner Center > Product identity.
+      - name: Build Microsoft Store package (MSIX)
+        if: vars.MSIX_IDENTITY_NAME != '' && vars.MSIX_PUBLISHER != ''
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY: ${{ vars.MSIX_PUBLISHER_DISPLAY }}
+        run: packaging/msix/build.ps1
+      - name: Upload Microsoft Store package
+        if: vars.MSIX_IDENTITY_NAME != '' && vars.MSIX_PUBLISHER != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: nock-msix-store
+          path: Nock-msix-*.msix
+          if-no-files-found: error
       - name: Name the no-install version clearly
         shell: pwsh
         run: |
