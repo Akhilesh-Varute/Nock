@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.2
+
+- Code-signed: `nock.exe`, the installer and the portable version are signed with a certificate from SignPath Foundation, so Windows no longer warns that the publisher is unknown. See the README's Code signing policy.
+- Ready for the Microsoft Store: when Nock runs from its Store package, *Start with Windows* uses the Store's start-up setting, updates come from the Store, and no extra Start menu shortcut is made. The installer and portable versions work as before.
+- New privacy policy page: https://nock.akhileshvarute.me/privacy
+
 ## 0.13.1
 
 - Fixed a crash when copying some non-English text (for example accented letters right after a drive letter).
