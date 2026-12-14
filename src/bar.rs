@@ -1,7 +1,9 @@
-//! The top bar: a thin full-width strip that the notch
-//! hangs from. Left: name of the app you are in. Right: Wi-Fi, Bluetooth,
-//! volume, battery and the date/time. Redrawn only on events (foreground change,
-//! radio change, once a minute), never on a fast timer.
+//! The top bar: a thin full-width strip that the notch hangs from. Left: name of
+//! the app you are in. Right: Wi-Fi, Bluetooth, volume, battery and the date/time.
+//! In right-edge mode the very same drawing runs turned a quarter turn clockwise
+//! into the strip down the right side of the screen, so the app name ends up at
+//! the top and the tray cluster and clock at the bottom. Redrawn only on events
+//! (foreground change, radio change, once a minute), never on a fast timer.
 
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -73,8 +75,11 @@ impl Bar {
         self.gfx.snapshot()
     }
 
-    pub fn new(hwnd: HWND, mon_w_px: i32, scale: f32) -> Option<Bar> {
-        let gfx = Gfx::new(mon_w_px.max(200), (BAR_H * scale).ceil() as i32 + 2, scale).ok()?;
+    /// `w_px` / `h_px` are the window size in physical pixels: the monitor width by
+    /// BAR_H for the top bar, or that same bar turned on its side (BAR_H wide, the
+    /// strip's height tall) for the right edge.
+    pub fn new(hwnd: HWND, w_px: i32, h_px: i32, scale: f32) -> Option<Bar> {
+        let gfx = Gfx::new(w_px.max(64), h_px.max(16) + 2, scale).ok()?;
         Some(Bar {
             hwnd,
             gfx,
@@ -107,13 +112,14 @@ impl App {
     }
 
     pub fn bar_visible(&self) -> bool {
-        self.cfg.top_bar && !self.hidden
+        // the column *is* the taskbar in right mode, so it ignores the top bar switch
+        (self.cfg.top_bar || self.vertical()) && !self.hidden
     }
 
     pub fn rebuild_bar(&mut self) {
         let Some(old) = self.bar.take() else { return };
-        let w = self.mon.right - self.mon.left;
-        let mut nb = Bar::new(old.hwnd, w, self.scale);
+        let (w, h) = self.bar_px();
+        let mut nb = Bar::new(old.hwnd, w, h, self.scale);
         if let Some(nb) = nb.as_mut() {
             nb.app_name = old.app_name;
             nb.battery = old.battery;
@@ -221,9 +227,19 @@ impl App {
             return;
         }
         let scale = self.scale;
-        let mon_w = self.mon.right - self.mon.left;
-        let (pw, ph) = (mon_w, (BAR_H * scale).round() as i32);
-        let w = pw as f32 / scale;
+        let turn = self.vertical();
+        // the same bar, either across the top or turned a quarter turn down the
+        // right edge: only the surface and the transform differ
+        // `pw` / `ph` are the window (and so the drawing surface): BAR_H wide and the
+        // strip's height tall when turned, the monitor wide and BAR_H tall otherwise.
+        // `w` is the bar's own length in points, which the drawing code lays out along.
+        let (pw, ph, ox, oy) = if turn {
+            let st = self.strip();
+            ((BAR_H * scale).round() as i32, st.h().max(1), st.l, st.t)
+        } else {
+            (self.mon.right - self.mon.left, (BAR_H * scale).round() as i32, self.mon.left, self.mon.top)
+        };
+        let w = if turn { ph as f32 / scale } else { pw as f32 / scale };
         let (wifi, bt) = (self.radios.wifi, self.radios.bluetooth);
         let (vol, muted, has_vol) = (self.volume, self.muted, self.has_volume);
         let clock24 = self.cfg.clock_24h;
@@ -240,7 +256,12 @@ impl App {
         let f = &g.fonts;
         let is_hot = |a: BarAct| bar.hot == Some(a) || active == Some(a);
         if g.begin(pw, ph).is_err() {
+            // a surface that cannot be bound draws nothing at all, so leave a note
+            sys::log_visibility(&format!("bar: could not bind a {pw}x{ph} surface"));
             return;
+        }
+        if turn {
+            g.rotate_about(BAR_H / 2.0, BAR_H / 2.0, crate::layout::TURN);
         }
         let mut hits: Vec<(Rect, BarAct)> = Vec::new();
         let th = theme(bar.light);
@@ -392,9 +413,12 @@ impl App {
         }
         bar.left_x = x;
 
+        if turn {
+            g.reset_transform();
+        }
         let _ = g.end();
         bar.hits = hits;
-        let _ = g.present(bar.hwnd, self.mon.left, self.mon.top, pw, ph);
+        let _ = g.present(bar.hwnd, ox, oy, pw, ph);
     }
 
     // ------------------------------------------------------------- input --
@@ -404,8 +428,7 @@ impl App {
         let hi = ((lp.0 >> 16) & 0xffff) as i16 as i32;
         match msg {
             WM_MOUSEMOVE => {
-                let s = self.scale;
-                let (px, py) = (lo as f32 / s, hi as f32 / s);
+                let (px, py) = self.bar_pt(lo, hi);
                 let mut hot = None;
                 if let Some(b) = self.bar.as_mut() {
                     hot = b.hits.iter().find(|(r, _)| r.contains(px, py)).map(|h| h.1);
@@ -435,8 +458,7 @@ impl App {
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
-                let s = self.scale;
-                let (px, py) = (lo as f32 / s, hi as f32 / s);
+                let (px, py) = self.bar_pt(lo, hi);
                 if self.buddy_click(px, py) {
                     return LRESULT(0);
                 }
@@ -444,9 +466,11 @@ impl App {
                     .bar
                     .as_ref()
                     .and_then(|b| b.hits.iter().find(|(r, _)| r.contains(px, py)).copied());
-                if let Some((r, act)) = hit {
-                    let anchor = self.mon.left + (r.cx() * self.scale).round() as i32;
-                    self.bar_click(act, anchor);
+                if let Some((_, act)) = hit {
+                    // the anchor is a screen point now: the icon's centre on whichever edge is live
+                    if let Some(anchor) = self.bar_anchor(act) {
+                        self.bar_click(act, anchor);
+                    }
                 }
                 LRESULT(0)
             }
@@ -469,14 +493,38 @@ impl App {
         }
     }
 
-    /// Screen x of the centre of a bar item (for placing a dropdown or tooltip).
-    pub fn bar_anchor(&self, act: BarAct) -> Option<i32> {
-        let b = self.bar.as_ref()?;
-        let r = b.hits.iter().find(|(_, a)| *a == act)?.0;
-        Some(self.mon.left + (r.cx() * self.scale).round() as i32)
+    /// A client point of the bar window, in the bar-space coordinates the drawing
+    /// code uses (the inverse of the quarter turn in right mode).
+    pub fn bar_pt(&self, px: i32, py: i32) -> (f32, f32) {
+        let (x, y) = (px as f32 / self.scale, py as f32 / self.scale);
+        if self.vertical() {
+            crate::layout::unrotate(x, y, BAR_H)
+        } else {
+            (x, y)
+        }
     }
 
-    fn bar_click(&mut self, act: BarAct, anchor: i32) {
+    /// Screen point at the centre of a bar item (for placing a dropdown or tooltip).
+    pub fn bar_anchor(&self, act: BarAct) -> Option<(i32, i32)> {
+        let b = self.bar.as_ref()?;
+        let r = b.hits.iter().find(|(_, a)| *a == act)?.0;
+        let s = self.scale;
+        if self.vertical() {
+            // bar-space x runs down the strip, bar-space y runs in from its right edge
+            let st = self.strip();
+            Some((
+                st.r - ((BAR_H - r.cy()) * s).round() as i32,
+                st.t + (r.cx() * s).round() as i32,
+            ))
+        } else {
+            Some((
+                self.mon.left + (r.cx() * s).round() as i32,
+                self.mon.top + ((BAR_H * 0.5) * s).round() as i32,
+            ))
+        }
+    }
+
+    fn bar_click(&mut self, act: BarAct, anchor: (i32, i32)) {
         self.open_pop(act, anchor);
     }
 }
