@@ -183,6 +183,11 @@ impl App {
     /// Free stretch of the bar (logical px, centre positions) to the right of the
     /// notch and left of the status icons. None if there is no room.
     fn buddy_zone(&self) -> Option<(f32, f32)> {
+        // the character walks along a horizontal bar; a narrow column has no room
+        // for it or for its speech bubbles, so it stays off in right mode
+        if self.vertical() {
+            return None;
+        }
         let b = self.bar.as_ref()?;
         let w = (self.mon.right - self.mon.left) as f32 / self.scale;
         let right = b.left_x.min(w) - 24.0;
