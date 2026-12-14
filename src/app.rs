@@ -257,6 +257,8 @@ pub struct App {
     pub gfx: Gfx,
     pub scale: f32,
     pub mon: RECT,
+    /// The monitor's working area (rcWork): what is left beside the Windows taskbar.
+    pub mon_work: RECT,
     pub cfg: Config,
 
     // window animation
@@ -458,17 +460,31 @@ enum AlertAct {
 
 pub const DEFAULT_ACCENT: Color = Color(0.40, 0.62, 1.0, 1.0);
 
+/// The largest drawing surface the notch window ever needs, for the edge in use:
+/// the panel's box, or that same box turned on its side. A surface that is too
+/// small for the box fails to bind, and then nothing is drawn at all.
+fn gfx_max(edge: u8, scale: f32) -> (i32, i32) {
+    let w = ((EXP_W + MARGIN) * scale).ceil() as i32 + 2;
+    let h = ((EXP_H + MARGIN) * scale).ceil() as i32 + 2;
+    if edge == crate::layout::EDGE_RIGHT {
+        (h, w)
+    } else {
+        (w, h)
+    }
+}
+
 impl App {
     pub fn new(hwnd: HWND, scale: f32) -> Result<App> {
-        let max_w = ((EXP_W + MARGIN) * scale).ceil() as i32 + 2;
-        let max_h = ((EXP_H + MARGIN) * scale).ceil() as i32 + 2;
+        let cfg = store::load_config();
+        let (max_w, max_h) = gfx_max(cfg.edge, scale);
         let gfx = Gfx::new(max_w, max_h, scale)?;
         let mut a = App {
             hwnd,
             gfx,
             scale,
             mon: RECT::default(),
-            cfg: store::load_config(),
+            mon_work: RECT::default(),
+            cfg,
             sw: Spring::new(COL_IDLE_W),
             sh: Spring::new(COL_H), // corrected in new() once cfg is known
             expanded: false,
@@ -630,6 +646,7 @@ impl App {
             };
             if GetMonitorInfoW(mon, &mut mi).as_bool() {
                 self.mon = mi.rcMonitor;
+                self.mon_work = mi.rcWork;
                 // for "I can't see it" reports: which monitor Nock drew on, and how many there are
                 let count = GetSystemMetrics(SM_CMONITORS);
                 sys::log_visibility(&format!(
@@ -640,10 +657,77 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------ edge geometry --
+
+    /// Is the taskbar a vertical column on the right edge?
+    pub fn vertical(&self) -> bool {
+        self.cfg.edge == crate::layout::EDGE_RIGHT
+    }
+
+    fn mon_box(&self) -> crate::layout::Box2 {
+        crate::layout::Box2::new(self.mon.left, self.mon.top, self.mon.right, self.mon.bottom)
+    }
+
+    /// The working area, which is what the column is measured against. Falls back
+    /// to the whole monitor if Windows did not tell us.
+    fn work_box(&self) -> crate::layout::Box2 {
+        let r = self.mon_work;
+        if r.right > r.left && r.bottom > r.top {
+            crate::layout::Box2::new(r.left, r.top, r.right, r.bottom)
+        } else {
+            self.mon_box()
+        }
+    }
+
+    /// The right-edge strip the turned bar lives in, in screen pixels.
+    pub fn strip(&self) -> crate::layout::Box2 {
+        crate::layout::strip(self.work_box(), self.scale, self.cfg.edge_margin, crate::bar::BAR_H)
+    }
+
+    /// The bar-space size the notch window is drawing at. The pointer has to be
+    /// mapped back through the same box, so both use this.
+    fn notch_size(&self) -> (f32, f32) {
+        (
+            self.sw.x.clamp(60.0, EXP_W + MARGIN),
+            self.sh.x.clamp(20.0, EXP_H + MARGIN),
+        )
+    }
+
+    /// The one placement path for the notch window: centred on the top edge, or
+    /// turned a quarter turn and flush with the right edge.
+    pub fn notch_xy(&self, w: f32, h: f32) -> (i32, i32) {
+        if self.vertical() {
+            crate::layout::notch_xy(self.mon_box(), self.strip(), w, h, self.scale)
+        } else {
+            let pw = (w * self.scale).round() as i32;
+            (self.mon.left + (self.mon_box().w() - pw) / 2, self.mon.top)
+        }
+    }
+
+    /// A client point of the notch window, in the bar-space coordinates the
+    /// drawing code uses.
+    pub fn notch_pt(&self, px: i32, py: i32) -> (f32, f32) {
+        let (x, y) = (px as f32 / self.scale, py as f32 / self.scale);
+        if self.vertical() {
+            crate::layout::unrotate(x, y, self.notch_size().1)
+        } else {
+            (x, y)
+        }
+    }
+
+    /// Size of the bar window in physical pixels: the full-width strip in top
+    /// mode, the same bar turned on its side in right mode.
+    pub fn bar_px(&self) -> (i32, i32) {
+        if self.vertical() {
+            ((crate::bar::BAR_H * self.scale).round() as i32, self.strip().h().max(1))
+        } else {
+            ((self.mon.right - self.mon.left).max(200), (crate::bar::BAR_H * self.scale).round() as i32)
+        }
+    }
+
     /// Rebuild all GPU-side resources (new DPI).
     pub fn rebuild_gfx(&mut self, scale: f32) {
-        let max_w = ((EXP_W + MARGIN) * scale).ceil() as i32 + 2;
-        let max_h = ((EXP_H + MARGIN) * scale).ceil() as i32 + 2;
+        let (max_w, max_h) = gfx_max(self.cfg.edge, scale);
         if let Ok(g) = Gfx::new(max_w, max_h, scale) {
             self.gfx = g;
             self.scale = scale;
@@ -797,7 +881,7 @@ impl App {
     pub fn plan_peek(&mut self) {
         self.kill_timer(T_BPEEK);
         let kind = crate::buddy::BuddyKind::from_id(self.cfg.buddy);
-        if self.cfg.peek && matches!(kind, Some(crate::buddy::BuddyKind::Robot | crate::buddy::BuddyKind::Cat)) {
+        if self.cfg.peek && !self.vertical() && matches!(kind, Some(crate::buddy::BuddyKind::Robot | crate::buddy::BuddyKind::Cat)) {
             let (_, _, _, _, h, m, s, ms) = sys::local_time();
             self.set_timer(T_BPEEK, peek_delay_ms((h * 3600 + m * 60 + s) * 1000 + ms));
         }
@@ -982,20 +1066,28 @@ impl App {
         if self.hidden {
             return;
         }
-        let w = self.sw.x.clamp(60.0, EXP_W + MARGIN);
-        let h = self.sh.x.clamp(20.0, EXP_H + MARGIN);
+        let (w, h) = self.notch_size();
         // The hover squash grows the pill a few points past its resting size, so the
-        // window gets a little spare room (sides and bottom) while it plays.
+        // window gets a little spare room (sides and bottom) while it plays. Turned
+        // on its side, that spare room is on the top and bottom instead.
         let squash = !self.expanded && self.jiggle > 0.0;
         let pad = if squash { (6.0 * self.scale).round() as i32 } else { 0 };
         let padb = if squash { (3.0 * self.scale).round() as i32 } else { 0 };
-        let pw = (w * self.scale).round() as i32 + 2 * pad;
-        let ph = (h * self.scale).round() as i32 + padb;
+        let (pw, ph) = if self.vertical() {
+            ((h * self.scale).round() as i32 + padb, (w * self.scale).round() as i32 + 2 * pad)
+        } else {
+            ((w * self.scale).round() as i32 + 2 * pad, (h * self.scale).round() as i32 + padb)
+        };
         if self.gfx.begin(pw, ph).is_err() {
             return;
         }
         let mut hits = std::mem::take(&mut self.hits);
         hits.clear();
+        // One drawing path: the same pill and panel, on the top edge or turned a
+        // quarter turn clockwise against the right edge.
+        if self.vertical() {
+            self.gfx.rotate_about(h / 2.0, h / 2.0, crate::layout::TURN);
+        }
         if squash {
             let (sx, sy) = crate::ui::squash(self.jiggle);
             let g = &self.gfx;
@@ -1005,11 +1097,12 @@ impl App {
         } else {
             crate::ui::draw(self, w, h, &mut hits);
         }
+        if self.vertical() {
+            self.gfx.reset_transform();
+        }
         self.hits = hits;
         let _ = self.gfx.end();
-        let mon_w = self.mon.right - self.mon.left;
-        let x = self.mon.left + (mon_w - pw) / 2;
-        let y = self.mon.top;
+        let (x, y) = self.notch_xy(w, h);
         let _ = self.gfx.present(self.hwnd, x, y, pw, ph);
     }
 
@@ -1249,6 +1342,39 @@ impl App {
         self.cfg.monitor = idx;
         store::save_config(&self.cfg);
         self.on_display_change(sys::scale_of(sys::pick_monitor(idx)));
+    }
+
+    /// Tray: move the whole taskbar to the other screen edge (0 = top, 1 = right).
+    pub fn set_edge(&mut self, edge: u8) {
+        let edge = edge.min(1);
+        if self.cfg.edge == edge {
+            return;
+        }
+        self.cfg.edge = edge;
+        store::save_config(&self.cfg);
+        // the pill changes shape and place: start again from a closed, visible state
+        self.expanded = false;
+        self.pinned = false;
+        self.tucked = false;
+        self.page_t = 1.0;
+        self.peek = false;
+        self.hot = None;
+        self.hover.clear();
+        self.kill_timer(T_LEAVE);
+        self.kill_timer(T_HOVER);
+        self.kill_timer(T_PEEK);
+        self.rebuild_gfx(self.scale);
+        self.rebuild_bar();
+        self.rebuild_pop();
+        self.sync_bar();
+        self.plan_scene();
+        self.plan_peek();
+        self.update_reserve();
+        let (w, h) = self.target_size();
+        self.sw = Spring::new(w);
+        self.sh = Spring::new(h);
+        self.on_foreground();
+        self.render();
     }
 
     pub fn toggle_tucked(&mut self) {
@@ -1495,6 +1621,13 @@ impl App {
     }
 
     pub fn update_reserve(&self) {
+        // In right mode the column is the taskbar, so it always reserves its strip;
+        // in top mode this stays exactly as it was.
+        if self.vertical() {
+            let w = if self.fs_hidden { 0 } else { self.strip().w() };
+            sys::reserve_right(self.hwnd, &self.mon, w);
+            return;
+        }
         let on = (self.cfg.reserve_space || self.cfg.top_bar) && !self.fs_hidden;
         let strip = if self.cfg.top_bar { crate::bar::BAR_H } else { COL_H + 4.0 };
         let h = if on { (strip * self.scale).round() as i32 } else { 0 };
@@ -1534,7 +1667,7 @@ impl App {
     }
 
     pub fn on_mouse_move(&mut self, px: i32, py: i32) {
-        let (x, y) = (px as f32 / self.scale, py as f32 / self.scale);
+        let (x, y) = self.notch_pt(px, py);
         self.cursor_x = x;
         self.cursor_y = y;
         self.kill_timer(T_LEAVE);
@@ -1601,7 +1734,7 @@ impl App {
 
     pub fn on_lbutton_down(&mut self, px: i32, py: i32) {
         self.mouse_down = true;
-        let (x, y) = (px as f32 / self.scale, py as f32 / self.scale);
+        let (x, y) = self.notch_pt(px, py);
         if !self.expanded && !self.alerting() && !self.timer_running() && self.call_since.is_some() && x > self.sw.x / 2.0 - 58.0 && x < self.sw.x / 2.0 - 18.0 {
             self.mic_muted = sys::toggle_mic_mute();
             self.render();
@@ -1692,8 +1825,9 @@ impl App {
         self.apply_drag(x);
     }
 
-    pub fn on_wheel(&mut self, delta: i32, py: i32) {
-        let y = py as f32 / self.scale;
+    pub fn on_wheel(&mut self, delta: i32, px: i32, py: i32) {
+        // the across-the-pill position, mapped back through the turn in right mode
+        let (_, y) = self.notch_pt(px, py);
         if !self.expanded {
             if delta < 0 {
                 // scrolling down opens the panel, as always
@@ -2418,10 +2552,16 @@ impl App {
             if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32).is_err() {
                 let _ = GetWindowRect(w, &mut r);
             }
-            let cx = (self.mon.left + self.mon.right) / 2;
-            let half = ((self.sw.x * self.scale) / 2.0) as i32;
-            let bottom = self.mon.top + (self.col_h() * self.scale) as i32;
-            r.top < bottom && r.bottom > self.mon.top && r.left < cx + half && r.right > cx - half
+            if self.vertical() {
+                // the whole strip counts as the notch in right mode
+                let c = self.strip();
+                r.top < c.b && r.bottom > c.t && r.left < c.r && r.right > c.l
+            } else {
+                let cx = (self.mon.left + self.mon.right) / 2;
+                let half = ((self.sw.x * self.scale) / 2.0) as i32;
+                let bottom = self.mon.top + (self.col_h() * self.scale) as i32;
+                r.top < bottom && r.bottom > self.mon.top && r.left < cx + half && r.right > cx - half
+            }
         }
     }
 
@@ -2629,17 +2769,17 @@ impl App {
         }
     }
 
-    fn edge_zone(&self) -> (i32, i32, i32) {
-        let cx = (self.mon.left + self.mon.right) / 2;
-        let half = (170.0 * self.scale) as i32;
-        (cx - half, cx + half, self.mon.top + 1)
+    /// The strip the pointer has to touch: the top-centre band in top mode, the
+    /// right screen edge beside the column in right mode.
+    fn edge_zone(&self) -> crate::layout::Zone {
+        crate::layout::edge_zone(self.vertical(), self.mon_box(), self.strip(), self.scale)
     }
 
     fn cursor_in_edge_zone(&self) -> bool {
-        let (l, r, y) = self.edge_zone();
+        let z = self.edge_zone();
         unsafe {
             let mut p = POINT::default();
-            GetCursorPos(&mut p).is_ok() && p.y <= y && p.x >= l && p.x < r
+            GetCursorPos(&mut p).is_ok() && crate::layout::zone_inside(&z, p.x, p.y)
         }
     }
 
@@ -2662,12 +2802,16 @@ impl App {
             return;
         }
         let busy = self.expanded || self.pop_kind().is_some() || self.entering.is_some();
-        let low = unsafe {
+        let away = unsafe {
             let mut p = POINT::default();
             GetCursorPos(&mut p).is_ok()
-                && p.y > self.mon.top + ((crate::bar::BAR_H + 10.0) * self.scale) as i32
+                && if self.vertical() {
+                    p.x < self.strip().l - (10.0 * self.scale) as i32
+                } else {
+                    p.y > self.mon.top + ((crate::bar::BAR_H + 10.0) * self.scale) as i32
+                }
         };
-        if low && !busy {
+        if away && !busy {
             self.peek = false;
             self.kill_timer(T_PEEK);
             self.on_foreground();
@@ -3290,7 +3434,8 @@ mod preview {
         a.stats = None;
 
         // ---- the bar, plain and with each icon hovered / its dropdown open
-        a.bar = Bar::new(HWND::default(), a.mon.right, scale);
+        let (bw, bh) = a.bar_px();
+        a.bar = Bar::new(HWND::default(), bw, bh, scale);
         {
             let b = a.bar.as_mut().unwrap();
             b.app_name = "Visual Studio Code".into();
@@ -3342,7 +3487,7 @@ mod preview {
                 crate::radio::BtDevice { name: "Pixel 8".into(), connected: false, address: 4 },
             ];
         }
-        a.pop = Pop::new(HWND::default(), scale);
+        a.pop = Pop::new(HWND::default(), scale, false);
         for (name, kind) in [("pop_wifi", BarAct::Wifi), ("pop_bt", BarAct::Bluetooth), ("pop_vol", BarAct::Volume), ("pop_bri", BarAct::Brightness), ("pop_battery", BarAct::Battery), ("pop_clock", BarAct::Clock)] {
             a.pop.as_mut().unwrap().kind = Some(kind);
             a.render_pop();
@@ -3751,4 +3896,4 @@ mod glance_tests {
         assert_eq!(day_fraction(18, 0, 9, 18), None);
         assert_eq!(day_fraction(10, 0, 18, 9), None);
     }
-}
+    }
