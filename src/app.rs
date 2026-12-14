@@ -3896,4 +3896,4 @@ mod glance_tests {
         assert_eq!(day_fraction(18, 0, 9, 18), None);
         assert_eq!(day_fraction(10, 0, 18, 9), None);
     }
-        }
+}
