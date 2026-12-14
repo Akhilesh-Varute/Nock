@@ -151,9 +151,9 @@ fn main() -> Result<()> {
             a.sync_water();
             a.sync_eyes();
             sys::sync_start_menu(a.cfg.start_menu);
-            let mon_w = a.mon.right - a.mon.left;
-            a.bar = bar::Bar::new(bar_hwnd, mon_w, a.scale);
-            a.pop = pop::Pop::new(pop_hwnd, a.scale);
+            let (bw, bh) = a.bar_px();
+            a.bar = bar::Bar::new(bar_hwnd, bw, bh, a.scale);
+            a.pop = pop::Pop::new(pop_hwnd, a.scale, a.vertical());
         }
 
         let _ = AddClipboardFormatListener(hwnd);
@@ -288,7 +288,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 y: hi(lp),
             };
             let _ = ScreenToClient(hwnd, &mut p);
-            a.on_wheel(delta, p.y);
+            a.on_wheel(delta, p.x, p.y);
         }
         WM_CHAR => a.on_char(wp.0 as u16),
         WM_KILLFOCUS => a.on_kill_focus(),
@@ -399,12 +399,22 @@ fn on_tray(hwnd: HWND, a: &mut App, lp: LPARAM) {
         let c24 = if a.cfg.clock_24h { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(menu, MF_STRING | c24, 11, w!("24-hour clock"));
         let tb = if a.cfg.top_bar { MF_CHECKED } else { MF_UNCHECKED };
-        let _ = AppendMenuW(menu, MF_STRING | tb, 7, w!("Top bar"));
+        // the top bar switch has nothing to turn off in right mode, where the column is the bar
+        let tb_extra = if a.cfg.edge == 1 { MF_GRAYED } else { MF_UNCHECKED };
+        let _ = AppendMenuW(menu, MF_STRING | tb | tb_extra, 7, w!("Top bar"));
+        if let Ok(sub) = CreatePopupMenu() {
+            let cur = a.cfg.edge;
+            let mark = |id: u8| if cur == id { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = AppendMenuW(sub, MF_STRING | mark(0), 120, w!("Top edge"));
+            let _ = AppendMenuW(sub, MF_STRING | mark(1), 121, w!("Right edge (vertical taskbar)"));
+            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Taskbar edge"));
+        }
         let st = if a.cfg.stats { MF_CHECKED } else { MF_UNCHECKED };
         let fh = if a.cfg.fs_hide { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(menu, MF_STRING | fh, 16, w!("Hide in full-screen apps"));
         let ah = if a.cfg.auto_hide { MF_CHECKED } else { MF_UNCHECKED };
-        let _ = AppendMenuW(menu, MF_STRING | ah, 50, w!("Auto-hide (show when pointer hits the top edge)"));
+        let edge_word = if a.cfg.edge == 1 { "right" } else { "top" };
+        let _ = AppendMenuW(menu, MF_STRING | ah, 50, &HSTRING::from(format!("Auto-hide (show when pointer hits the {edge_word} edge)")));
         let sh = if a.cfg.smart_hide { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(menu, MF_STRING | sh, 51, w!("Fade out when a window covers it"));
         let ac = if a.cfg.auto_close { MF_CHECKED } else { MF_UNCHECKED };
@@ -575,6 +585,7 @@ fn on_tray(hwnd: HWND, a: &mut App, lp: LPARAM) {
             80..=83 => a.set_eye_min([0u16, 20, 30, 45][(cmd.0 - 80) as usize]),
             70..=74 => a.set_water_min([0u16, 30, 45, 60, 90][(cmd.0 - 70) as usize]),
             100..=116 => a.set_monitor((cmd.0 - 100) as u8),
+            120..=121 => a.set_edge((cmd.0 - 120) as u8),
             31..=45 => a.play_scene((cmd.0 - 31) as usize),
             9 => {
                 // Clean up, then end the process outright so no helper thread,
