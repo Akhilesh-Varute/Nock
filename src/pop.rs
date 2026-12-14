@@ -1241,4 +1241,4 @@ impl App {
         }
         sys::set_volume(v);
     }
-                    }
+}
