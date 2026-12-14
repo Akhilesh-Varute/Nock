@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Right-edge mode: the whole taskbar can sit down the right side of the screen. The bar you already have is drawn unchanged and turned a quarter turn clockwise into a strip on the right edge, so the app name ends up at the top, the notch pill in the middle and the tray icons and clock at the bottom, with every label reading downward. The notch and its panel turn with it, the dropdowns turn too, and the pointer is mapped back through the turn so hover, clicks and tooltips keep working. Reveal and auto-hide follow the right screen edge and the strip's height, and the strip reserves its space like a taskbar. Set it with `edge=right` in `config.ini` (plus `edge_margin` if you want a gap from the screen edge; 0, the default, is flush) or from the tray menu under *Taskbar edge*. `edge=top` stays the default and the top bar is untouched.
+- In right-edge mode the buddy, the scenes and the peek over the notch are off: they are drawn along a horizontal bar.
+
 ## 0.13.2
 
 - Code-signed: `nock.exe`, the installer and the portable version are signed with a certificate from SignPath Foundation, so Windows no longer warns that the publisher is unknown. See the README's Code signing policy.
