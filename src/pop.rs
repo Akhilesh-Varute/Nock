@@ -74,7 +74,8 @@ pub struct Pop {
     pub kind: Option<BarAct>,
     /// Showing the small hover tooltip instead of the full dropdown.
     pub tip: bool,
-    anchor_px: i32,
+    /// screen point the dropdown hangs from: the icon's centre
+    anchor: (i32, i32),
     hits: Vec<(Rect, PopAct)>,
     hot: Option<usize>,
     tracking: bool,
@@ -90,19 +91,21 @@ impl Pop {
         ((POP_W * scale).round() as i32, (self.h * scale).round() as i32, bw, buf)
     }
 
-    pub fn new(hwnd: HWND, scale: f32) -> Option<Pop> {
-        let gfx = Gfx::new(
-            ((POP_W + 2.0) * scale).ceil() as i32,
-            ((POP_MAX_H + 2.0) * scale).ceil() as i32,
-            scale,
-        )
-        .ok()?;
+    pub fn new(hwnd: HWND, scale: f32, turn: bool) -> Option<Pop> {
+        // the box is POP_W x POP_MAX_H at most, and in right mode it is drawn turned,
+        // so the surface has to hold it on its side
+        let (mw, mh) = if turn {
+            (((POP_MAX_H + 2.0) * scale).ceil() as i32, ((POP_W + 2.0) * scale).ceil() as i32)
+        } else {
+            (((POP_W + 2.0) * scale).ceil() as i32, ((POP_MAX_H + 2.0) * scale).ceil() as i32)
+        };
+        let gfx = Gfx::new(mw, mh, scale).ok()?;
         Some(Pop {
             hwnd,
             gfx,
             kind: None,
             tip: false,
-            anchor_px: 0,
+            anchor: (0, 0),
             hits: Vec::new(),
             hot: None,
             tracking: false,
@@ -128,7 +131,7 @@ impl App {
     pub fn rebuild_pop(&mut self) {
         let Some(old) = self.pop.take() else { return };
         let hwnd = old.hwnd;
-        self.pop = Pop::new(hwnd, self.scale);
+        self.pop = Pop::new(hwnd, self.scale, self.vertical());
         if let Some(p) = self.pop.as_mut() {
             p.kind = None;
         }
@@ -141,9 +144,11 @@ impl App {
         self.pop.as_ref().and_then(|p| p.kind)
     }
 
-    /// Open the dropdown for `kind` under `anchor_px` (screen x of the icon's centre);
+    /// Open the dropdown for `kind` at `anchor` (the screen point at the icon's
+    /// centre); the box hangs under it in top mode and opens beside the column in
+    /// right mode;
     /// opening the one that is already open closes it.
-    pub fn open_pop(&mut self, kind: BarAct, anchor_px: i32) {
+    pub fn open_pop(&mut self, kind: BarAct, anchor: (i32, i32)) {
         self.kill_timer(T_TIP);
         if self.pop_kind() == Some(kind) && !self.pop_is_tip() {
             self.close_pop();
@@ -167,7 +172,7 @@ impl App {
         self.cal_off = 0;
         let Some(p) = self.pop.as_mut() else { return };
         p.tip = false;
-        p.anchor_px = anchor_px;
+        p.anchor = anchor;
         p.hot = None;
         p.drag = None;
         self.render_pop();
@@ -321,7 +326,7 @@ impl App {
     }
 
     /// Small read-only box under an icon: what is connected right now.
-    fn show_tip(&mut self, kind: BarAct, anchor_px: i32) {
+    fn show_tip(&mut self, kind: BarAct, anchor: (i32, i32)) {
         match kind {
             BarAct::Wifi => sys::wifi_status_async(self.hwnd.0 as isize),
             BarAct::Bluetooth => {
@@ -332,7 +337,7 @@ impl App {
         let Some(p) = self.pop.as_mut() else { return };
         p.kind = Some(kind);
         p.tip = true;
-        p.anchor_px = anchor_px;
+        p.anchor = anchor;
         p.hot = None;
         p.drag = None;
         self.kill_timer(T_POPLEAVE);
@@ -461,6 +466,8 @@ impl App {
         let clock24 = self.cfg.clock_24h;
         let cal_off = self.cal_off;
         let mon = self.mon;
+        let vertical = self.vertical();
+        let st = self.strip();
         let Some(p) = self.pop.as_mut() else { return };
         let g = &p.gfx;
         let w = if tip_mode { TIP_W } else { POP_W };
@@ -947,9 +954,15 @@ impl App {
         let h = (y + 4.0).min(POP_MAX_H);
         p.h = h;
 
-        let (pw, ph) = ((w * scale).round() as i32, (h * scale).round() as i32);
+        let (bw, bh) = ((w * scale).round() as i32, (h * scale).round() as i32);
+        // in right mode the box is drawn turned a quarter turn, so the surface is
+        // the same box with its sides swapped
+        let (pw, ph) = if vertical { (bh, bw) } else { (bw, bh) };
         if g.begin(pw, ph).is_err() {
             return;
+        }
+        if vertical {
+            g.rotate_about(w / 2.0, w / 2.0, crate::layout::TURN);
         }
         g.fill_rrect(Rect::new(0.5, 0.5, w - 1.0, h - 1.0), 12.0, surf);
         g.stroke_rrect(Rect::new(0.5, 0.5, w - 1.0, h - 1.0), 12.0, th.line, 1.0);
@@ -957,12 +970,22 @@ impl App {
         for op in &ops {
             op(g, &mut hits, hot);
         }
+        if vertical {
+            g.reset_transform();
+        }
         let _ = g.end();
         p.hits = hits;
 
-        let half = pw / 2;
-        let x = (p.anchor_px - half).clamp(mon.left + 8, (mon.right - pw - 8).max(mon.left + 8));
-        let yy = mon.top + ((BAR_H + GAP) * scale).round() as i32;
+        let (x, yy) = if vertical {
+            // flush with the strip's right edge, level with the icon that was clicked
+            let x = (st.r - pw).max(mon.left + 8);
+            let y = (p.anchor.1 - ph / 2).clamp(mon.top + 8, (mon.bottom - ph - 8).max(mon.top + 8));
+            (x, y)
+        } else {
+            let half = pw / 2;
+            let x = (p.anchor.0 - half).clamp(mon.left + 8, (mon.right - pw - 8).max(mon.left + 8));
+            (x, mon.top + ((BAR_H + GAP) * scale).round() as i32)
+        };
         let _ = g.present(p.hwnd, x, yy, pw, ph);
     }
 
@@ -972,7 +995,12 @@ impl App {
         let lox = (lp.0 & 0xffff) as i16 as i32;
         let hix = ((lp.0 >> 16) & 0xffff) as i16 as i32;
         let s = self.scale;
-        let (x, y) = (lox as f32 / s, hix as f32 / s);
+        let (x, y) = if self.vertical() {
+            let w = if self.pop_is_tip() { TIP_W } else { POP_W };
+            crate::layout::unrotate(lox as f32 / s, hix as f32 / s, w)
+        } else {
+            (lox as f32 / s, hix as f32 / s)
+        };
         match msg {
             WM_MOUSEMOVE => {
                 self.kill_timer(T_POPLEAVE);
@@ -1213,4 +1241,4 @@ impl App {
         }
         sys::set_volume(v);
     }
-}
+                    }
