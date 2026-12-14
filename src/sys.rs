@@ -1047,11 +1047,12 @@ pub fn scale_of(mon: HMONITOR) -> f32 {
     1.0
 }
 
-pub fn reserve_top(hwnd: HWND, mon: &RECT, height_px: i32) {
+/// Register (or drop) one reserved strip on any screen edge. An empty strip
+/// removes whatever was reserved before, whichever edge it was on.
+fn bar_reserve(hwnd: HWND, edge: u32, strip: RECT) {
     const ABM_NEW: u32 = 0;
     const ABM_REMOVE: u32 = 1;
     const ABM_SETPOS: u32 = 3;
-    const ABE_TOP: u32 = 1;
     thread_local! {
         static REGISTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
@@ -1062,7 +1063,7 @@ pub fn reserve_top(hwnd: HWND, mon: &RECT, height_px: i32) {
             ..Default::default()
         };
         let reg = REGISTERED.with(|r| r.get());
-        if height_px <= 0 {
+        if strip.right <= strip.left || strip.bottom <= strip.top {
             if reg {
                 SHAppBarMessage(ABM_REMOVE, &mut abd);
                 REGISTERED.with(|r| r.set(false));
@@ -1073,15 +1074,41 @@ pub fn reserve_top(hwnd: HWND, mon: &RECT, height_px: i32) {
             SHAppBarMessage(ABM_NEW, &mut abd);
             REGISTERED.with(|r| r.set(true));
         }
-        abd.uEdge = ABE_TOP;
-        abd.rc = RECT {
+        abd.uEdge = edge;
+        abd.rc = strip;
+        SHAppBarMessage(ABM_SETPOS, &mut abd);
+    }
+}
+
+/// Reserve a strip along the top of the monitor (0 = release it).
+pub fn reserve_top(hwnd: HWND, mon: &RECT, height_px: i32) {
+    const ABE_TOP: u32 = 1;
+    bar_reserve(
+        hwnd,
+        ABE_TOP,
+        RECT {
             left: mon.left,
             top: mon.top,
             right: mon.right,
-            bottom: mon.top + height_px,
-        };
-        SHAppBarMessage(ABM_SETPOS, &mut abd);
-    }
+            bottom: mon.top + height_px.max(0),
+        },
+    );
+}
+
+/// Reserve a strip down the right side of the monitor (0 = release it).
+pub fn reserve_right(hwnd: HWND, mon: &RECT, width_px: i32) {
+    const ABE_RIGHT: u32 = 2;
+    let w = width_px.max(0);
+    bar_reserve(
+        hwnd,
+        ABE_RIGHT,
+        RECT {
+            left: mon.right - w,
+            top: mon.top,
+            right: mon.right,
+            bottom: mon.bottom,
+        },
+    );
 }
 
 // ---------------------------------------------------------------- launching
@@ -1464,28 +1491,36 @@ pub fn watch_foreground_location(notify: HWND) {
     }
 }
 
-// ------------------------------------------------------- top-edge detector
-// While a full-screen app is running we watch for the pointer touching the
-// top edge (centre zone) so the bar can slide in. The hook exists only during
-// full screen; its callback does a few integer compares and nothing else.
+// --------------------------------------------------------- edge detector
+// While a full-screen app is running we watch for the pointer touching the edge
+// the bar lives on (the top-centre band, or the right edge beside the column)
+// so the bar can slide in. The hook exists only during full screen; its callback
+// does a few integer compares and nothing else.
 
-/// Posted once when the pointer enters the top-edge zone.
+/// Posted once when the pointer enters the edge zone.
 pub const WM_EDGE: u32 = 0x8000 + 6; // WM_APP + 6
 
 static EDGE_HOOK: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static EDGE_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static EDGE_L: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 static EDGE_R: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-static EDGE_Y: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static EDGE_T: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static EDGE_B: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static EDGE_RIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static EDGE_IN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 unsafe extern "system" fn edge_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     use std::sync::atomic::Ordering::Relaxed;
     if code >= 0 && wp.0 as u32 == WM_MOUSEMOVE {
         let ms = &*(lp.0 as *const MSLLHOOKSTRUCT);
-        let inside = ms.pt.y <= EDGE_Y.load(Relaxed)
-            && ms.pt.x >= EDGE_L.load(Relaxed)
-            && ms.pt.x < EDGE_R.load(Relaxed);
+        let zone = crate::layout::Zone {
+            l: EDGE_L.load(Relaxed),
+            r: EDGE_R.load(Relaxed),
+            t: EDGE_T.load(Relaxed),
+            b: EDGE_B.load(Relaxed),
+            right: EDGE_RIGHT.load(Relaxed),
+        };
+        let inside = crate::layout::zone_inside(&zone, ms.pt.x, ms.pt.y);
         if inside != EDGE_IN.swap(inside, Relaxed) && inside {
             let _ = PostMessageW(
                 Some(HWND(EDGE_HWND.load(Relaxed) as *mut _)),
@@ -1498,13 +1533,15 @@ unsafe extern "system" fn edge_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
     CallNextHookEx(None, code, wp, lp)
 }
 
-/// Start or stop watching the top edge. `zone` = (left, right, y) in screen pixels.
-pub fn edge_watch(on: bool, hwnd: HWND, zone: (i32, i32, i32)) {
+/// Start or stop watching the edge the bar lives on, in screen pixels.
+pub fn edge_watch(on: bool, hwnd: HWND, zone: crate::layout::Zone) {
     use std::sync::atomic::Ordering::Relaxed;
     unsafe {
-        EDGE_L.store(zone.0, Relaxed);
-        EDGE_R.store(zone.1, Relaxed);
-        EDGE_Y.store(zone.2, Relaxed);
+        EDGE_L.store(zone.l, Relaxed);
+        EDGE_R.store(zone.r, Relaxed);
+        EDGE_T.store(zone.t, Relaxed);
+        EDGE_B.store(zone.b, Relaxed);
+        EDGE_RIGHT.store(zone.right, Relaxed);
         EDGE_HWND.store(hwnd.0 as isize, Relaxed);
         let cur = EDGE_HOOK.load(Relaxed);
         if on && cur == 0 {
