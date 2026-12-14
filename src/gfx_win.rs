@@ -380,6 +380,26 @@ impl Gfx {
         );
     }
 
+    /// Turn everything drawn from here on `deg` degrees about (cx, cy), for
+    /// drawing a whole surface on its side. Call `reset_transform` afterwards.
+    pub fn rotate_about(&self, cx: f32, cy: f32, deg: f32) {
+        let (sn, cs) = deg.to_radians().sin_cos();
+        let m = Matrix3x2 {
+            M11: cs,
+            M12: sn,
+            M21: -sn,
+            M22: cs,
+            M31: cx - (cx * cs - cy * sn),
+            M32: cy - (cx * sn + cy * cs),
+        };
+        unsafe { self.rt.SetTransform(&m) };
+    }
+
+    /// Put the drawing transform back to the identity.
+    pub fn reset_transform(&self) {
+        unsafe { self.rt.SetTransform(&Matrix3x2::identity()) };
+    }
+
     /// Run `f` with everything it draws rotated `deg` degrees about (cx, cy).
     pub fn rotated(&self, cx: f32, cy: f32, deg: f32, f: impl FnOnce()) {
         let (sn, cs) = deg.to_radians().sin_cos();
