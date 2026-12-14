@@ -1242,7 +1242,8 @@ impl App {
     /// Arm the next automatic scene (rarely: every 6 to 14 minutes).
     pub fn plan_scene(&mut self) {
         self.kill_timer(T_SCENE);
-        if self.cfg.scenes && self.cfg.buddy != 0 && self.stage.is_some() {
+        // scenes are staged along the horizontal bar, so they do not run in right mode
+        if self.cfg.scenes && self.cfg.buddy != 0 && !self.vertical() && self.stage.is_some() {
             // first scene soon after start, then about every `scene_min` minutes
             let avg = self.cfg.scene_min.max(1) as u32 * 60_000;
             let first = !self.scene_seen;
@@ -1282,6 +1283,10 @@ impl App {
 
     pub fn play_scene(&mut self, id: usize) {
         if self.scene_active() {
+            return;
+        }
+        if self.vertical() {
+            log_scene("scenes need the horizontal top bar, so they are off in right-edge mode");
             return;
         }
         if !self.bar_visible() || self.cfg.buddy == 0 {
