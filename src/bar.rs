@@ -3,7 +3,11 @@
 //! volume, battery and the date/time. Redrawn only on events (foreground change,
 //! radio change, once a minute), never on a fast timer.
 
+use std::time::Instant;
+
+use windows::core::w;
 use windows::Win32::Foundation::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -12,6 +16,54 @@ use crate::gfx::*;
 use crate::sys;
 
 pub const BAR_H: f32 = 30.0;
+const SLEIGH_MAX_W: f32 = 520.0;
+
+struct WinterSleigh {
+    hwnd: HWND,
+    gfx: Gfx,
+    started: Instant,
+    next_cameo: Instant,
+    active: bool,
+    shown: bool,
+}
+
+impl WinterSleigh {
+    fn new(scale: f32) -> Option<WinterSleigh> {
+        unsafe {
+            let hinst: HINSTANCE = GetModuleHandleW(None).ok()?.into();
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                w!("NockWindow"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                Some(hinst),
+                None,
+            )
+            .ok()?;
+            let gfx = Gfx::new(
+                ((SLEIGH_MAX_W + 2.0) * scale).ceil() as i32,
+                ((BAR_H + 2.0) * scale).ceil() as i32,
+                scale,
+            )
+            .ok()?;
+            let now = Instant::now();
+            Some(WinterSleigh {
+                hwnd,
+                gfx,
+                started: now,
+                next_cameo: now, // play one cameo shortly after launch during Dec 20-27
+                active: true,
+                shown: false,
+            })
+        }
+    }
+}
 
 /// Colours for the dark and light variants. The notch itself stays black.
 #[derive(Clone, Copy)]
@@ -65,6 +117,7 @@ pub struct Bar {
     pub app_name: String,
     pub battery: Option<(u8, bool)>,
     pub light: bool,
+    sleigh: Option<WinterSleigh>,
 }
 
 impl Bar {
@@ -85,6 +138,7 @@ impl Bar {
             app_name: String::new(),
             battery: None,
             light: sys::light_theme(),
+            sleigh: None,
         })
     }
 }
@@ -134,6 +188,15 @@ impl App {
             self.refresh_bar_data();
             self.render_bar();
             self.raise_windows();
+        } else if let Some(b) = self.bar.as_mut() {
+            if let Some(s) = b.sleigh.as_mut() {
+                if s.shown {
+                    s.shown = false;
+                    unsafe {
+                        let _ = ShowWindow(s.hwnd, SW_HIDE);
+                    }
+                }
+            }
         }
         self.sync_buddy();
     }
@@ -144,6 +207,11 @@ impl App {
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
             if let Some(b) = &self.bar {
                 let _ = SetWindowPos(b.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+                if let Some(s) = &b.sleigh {
+                    if s.shown && !self.scene_active() {
+                        let _ = SetWindowPos(s.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+                    }
+                }
             }
             if let Some(st) = &self.stage {
                 if st.active {
@@ -395,6 +463,135 @@ impl App {
         let _ = g.end();
         bar.hits = hits;
         let _ = g.present(bar.hwnd, self.mon.left, self.mon.top, pw, ph);
+    }
+
+    /// Render the smooth 30 fps left-side winter Santa sleigh cameo (Dec 20-27)
+    /// into its own tiny click-through layered window above the bar.
+    /// Plays once per cameo (~8.5 s) every few minutes and hides whenever a stage scene runs.
+    pub fn render_winter_sleigh(&mut self) {
+        let vis = self.bar_visible() && crate::buddy::is_winter_week() && !self.scene_active();
+        let scale = self.scale;
+        let mon_left = self.mon.left;
+        let mon_top = self.mon.top;
+        let w = (self.mon.right - self.mon.left) as f32 / scale;
+        let winter_tick = self.winter_tick;
+        let Some(bar) = self.bar.as_mut() else { return };
+        let app_est_w = (bar.app_name.chars().count() as f32 * 7.2 + 28.0).clamp(50.0, 220.0);
+        let ls = app_est_w + 8.0;
+        let le = (w / 2.0 - 178.0).min(ls + SLEIGH_MAX_W);
+        let span = le - ls;
+
+        if !vis || span <= 86.0 {
+            if let Some(s) = bar.sleigh.as_mut() {
+                if s.shown {
+                    s.shown = false;
+                    unsafe {
+                        let _ = ShowWindow(s.hwnd, SW_HIDE);
+                    }
+                }
+            }
+            return;
+        }
+
+        if bar.sleigh.is_none() {
+            bar.sleigh = WinterSleigh::new(scale);
+        }
+        let Some(s) = bar.sleigh.as_mut() else { return };
+        let now = Instant::now();
+        if !s.active {
+            if now >= s.next_cameo {
+                s.active = true;
+                s.started = now;
+            } else {
+                if s.shown {
+                    s.shown = false;
+                    unsafe {
+                        let _ = ShowWindow(s.hwnd, SW_HIDE);
+                    }
+                }
+                return;
+            }
+        }
+
+        let t = s.started.elapsed().as_secs_f32();
+        const CAMEO_SECS: f32 = 8.5;
+        if t >= CAMEO_SECS {
+            s.active = false;
+            // Wait 4-6 minutes before the next holiday cameo
+            let delay_s = 240 + (winter_tick as u64 % 120);
+            s.next_cameo = now + std::time::Duration::from_secs(delay_s);
+            if s.shown {
+                s.shown = false;
+                unsafe {
+                    let _ = ShowWindow(s.hwnd, SW_HIDE);
+                }
+            }
+            return;
+        }
+
+        let pw = (span * scale).round() as i32;
+        let ph = (BAR_H * scale).round() as i32;
+        if s.gfx.begin(pw, ph).is_err() {
+            return;
+        }
+
+        // drifting bright snowflakes driven by smooth wall-clock seconds
+        let fade = ((t / 0.8).min(1.0) * ((CAMEO_SECS - t) / 0.8).min(1.0)).clamp(0.0, 1.0);
+        for i in 0..14u32 {
+            let fi = i as f32;
+            let fx = (fi * 23.7 + (t * 1.4 + fi * 1.3).sin() * 4.5).rem_euclid(span);
+            let speed = 9.0 + (i % 3) as f32 * 3.5;
+            let fy = ((t * speed + fi * 6.3).rem_euclid(BAR_H - 4.0)) + 2.0;
+            let r = if i % 4 == 0 { 1.4 } else { 0.9 };
+            let a = if i % 2 == 0 { 0.92 } else { 0.65 } * fade;
+            s.gfx.fill_circle(fx, fy, r, Color(1.0, 1.0, 1.0, a));
+        }
+
+        // single smooth left -> right cameo pass
+        let norm = (t / CAMEO_SECS).clamp(0.0, 1.0);
+        let dir = 1.0f32;
+        let travel = (span - 44.0).max(1.0);
+        let sx = 18.0 + norm * travel;
+        let sy = 19.5 + (t * 3.2).sin() * 1.8;
+        let snow = Color(1.0, 1.0, 1.0, fade);
+        let red = Color(0.95, 0.20, 0.22, fade);
+        let gold = Color(1.0, 0.84, 0.28, fade);
+        let brown = Color(0.66, 0.42, 0.22, fade);
+
+        s.gfx.line((sx - 10.0 * dir, sy + 5.5), (sx + 7.0 * dir, sy + 5.5), 1.4, gold);
+        s.gfx.fill_rrect(Rect::new(sx - 8.5, sy - 0.5, 17.0, 5.2), 2.2, red);
+        s.gfx.fill_circle(sx - 1.5 * dir, sy - 2.6, 2.3, snow);
+        s.gfx.fill_poly(
+            &[
+                (sx - 4.0 * dir, sy - 4.2),
+                (sx + 1.0 * dir, sy - 4.2),
+                (sx - 3.0 * dir, sy - 8.2),
+            ],
+            red,
+        );
+        s.gfx.fill_circle(sx - 3.2 * dir, sy - 8.4, 1.25, snow);
+        let rx = sx + 17.0 * dir;
+        let ry = sy + 0.5 + (t * 3.2 + 1.0).sin() * 1.4;
+        s.gfx.line((sx + 6.5 * dir, sy + 0.5), (rx - 2.5 * dir, ry), 0.9, gold);
+        s.gfx.fill_rrect(Rect::new(rx - 4.0, ry - 1.8, 8.0, 4.0), 1.8, brown);
+        s.gfx.fill_circle(rx + 4.2 * dir, ry - 2.4, 2.0, brown);
+        s.gfx.line((rx + 3.5 * dir, ry - 4.2), (rx + 5.2 * dir, ry - 6.6), 0.95, brown);
+        s.gfx.fill_circle(rx + 6.2 * dir, ry - 2.2, 1.25, Color(1.0, 0.28, 0.24, fade));
+        s.gfx.fill_circle(sx - 13.0 * dir, sy + 2.5, 1.1, Color(1.0, 0.92, 0.65, 0.85 * fade));
+        s.gfx.fill_circle(sx - 17.5 * dir, sy + 1.0, 0.8, Color(1.0, 1.0, 1.0, 0.70 * fade));
+
+        let _ = s.gfx.end();
+        let px = mon_left + (ls * scale).round() as i32;
+        let _ = s.gfx.present(s.hwnd, px, mon_top, pw, ph);
+        let needs_raise = !s.shown;
+        s.shown = true;
+        if needs_raise {
+            unsafe {
+                let _ = ShowWindow(s.hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(s.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            self.raise_windows();
+        }
     }
 
     // ------------------------------------------------------------- input --
