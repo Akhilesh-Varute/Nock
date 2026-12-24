@@ -248,7 +248,7 @@ pub fn load_config() -> Config {
                 "buddy" => cfg.buddy = match v.trim().parse::<u8>() {
                     // retired blob, bunny and hero fall back to the robot
                     Ok(1 | 3 | 4) => 5,
-                    Ok(b) if b <= 8 => b,
+                    Ok(b) if b <= 9 => b,
                     _ => 5,
                 },
                 _ => {}

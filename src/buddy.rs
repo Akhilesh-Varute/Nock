@@ -34,6 +34,7 @@ pub enum BuddyKind {
     Ronin,
     Courier,
     Necro,
+    Raccoon,
 }
 
 impl BuddyKind {
@@ -52,6 +53,15 @@ impl BuddyKind {
             BuddyKind::Ronin => &["Patience.", "The blade is quiet.", "One cut.", "Rain will come.", "Breathe.", "Hm."],
             BuddyKind::Courier => &["Delivery's late. Again.", "Not my problem.", "Neon never sleeps.", "Fast lane.", "Tip me.", "Zero ping."],
             BuddyKind::Necro => &["Rise.", "Death is a pause.", "Mind the bones.", "Souls. So many.", "Hush...", "Not dead yet?"],
+            BuddyKind::Raccoon => &[
+                "Let's sketch something cool.",
+                "Ready to create?",
+                "Sharp pencil, sharp mind!",
+                "Great momentum!",
+                "Keep that spark alive.",
+                "You're in the flow!",
+                "Step back and admire",
+            ],
             _ => return None,
         };
         Some(list[(r as usize) % list.len()])
@@ -66,6 +76,7 @@ impl BuddyKind {
             6 => Some(BuddyKind::Ronin),
             7 => Some(BuddyKind::Courier),
             8 => Some(BuddyKind::Necro),
+            9 => Some(BuddyKind::Raccoon),
             _ => None,
         }
     }
@@ -81,10 +92,22 @@ enum Mode {
     Hop,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum RaccoonProp {
+    None,
+    Water,
+    Bulb,
+    Stretch,
+}
+
 pub enum BuddyEv {
     TimerDone,
     MusicStarted,
     Result(bool),
+    Clipboard,
+    Water,
+    EyeBreak,
+    Charging,
 }
 
 pub struct Buddy {
@@ -104,7 +127,12 @@ pub struct Buddy {
     bubble: Option<(String, Instant)>,
     rng: u32,
     low_warned: bool,
+    was_charging: bool,
     last_ptr: Instant,
+    prop: (RaccoonProp, Instant),
+    focus_active: bool,
+    wear_beret: bool,
+    holding_brush: bool,
 }
 
 impl Buddy {
@@ -135,7 +163,12 @@ impl Buddy {
             bubble: None,
             rng: seed | 1,
             low_warned: false,
+            was_charging: false,
             last_ptr: Instant::now(),
+            prop: (RaccoonProp::None, Instant::now()),
+            focus_active: false,
+            wear_beret: false,
+            holding_brush: false,
         })
     }
 
@@ -165,6 +198,24 @@ fn ms(n: u64) -> Duration {
 
 // ---------------------------------------------------------------- App side --
 
+fn compute_buddy_zone(bar_w: f32, right_limit: f32, pill_w: f32) -> Option<(f32, f32)> {
+    let pill_half = pill_w / 2.0;
+    // Leave 28px on the right so the sprite AND its sleeping "z Z" never touch CPU/RAM text.
+    let right = right_limit.min(bar_w) - 28.0;
+    let left = bar_w / 2.0 + pill_half + 18.0;
+    if right - left >= 28.0 {
+        return Some((left, right));
+    }
+    // Fall back to the left stretch when CPU/RAM stats + a wide pill crowd out the right side.
+    let ll = 176.0;
+    let lr = bar_w / 2.0 - pill_half - 28.0;
+    if lr - ll >= 28.0 {
+        Some((ll, lr))
+    } else {
+        None
+    }
+}
+
 impl App {
     pub fn is_buddy(&self, h: HWND) -> bool {
         self.buddy.as_ref().map(|b| b.hwnd == h).unwrap_or(false)
@@ -185,13 +236,8 @@ impl App {
     fn buddy_zone(&self) -> Option<(f32, f32)> {
         let b = self.bar.as_ref()?;
         let w = (self.mon.right - self.mon.left) as f32 / self.scale;
-        let right = b.left_x.min(w) - 24.0;
-        let left = w / 2.0 + 214.0;
-        if right - left < 70.0 {
-            None
-        } else {
-            Some((left, right))
-        }
+        let pill_w = self.target_size().0.max(self.sw.x);
+        compute_buddy_zone(w, b.left_x, pill_w)
     }
 
     /// Show or hide the buddy to match the settings and the bar.
@@ -245,7 +291,8 @@ impl App {
         self.plan_peek();
         // greet the new buddy
         if id != 0 {
-            self.buddy_event_bubble("Hi!", 2500);
+            let greet = if id == 9 { "Fresh canvas today!" } else { "Hi!" };
+            self.buddy_event_bubble(greet, 3200);
         }
     }
 
@@ -296,6 +343,8 @@ impl App {
             b.until = now + ms(5500);
             b.bubble = Some(("\u{266A}".into(), now + ms(5500)));
         } else {
+            b.wear_beret = b.rnd() % 2 == 0;
+            b.holding_brush = b.rnd() % 2 == 0;
             b.plan = 1 + (b.rnd() % 2) as u8;
             b.target = zl + (zr - zl) * b.rnd_f();
             b.mode = Mode::Walk;
@@ -480,15 +529,57 @@ impl App {
                     b.bubble = Some(("Oops".into(), now + ms(2800)));
                 }
             }
+            BuddyEv::Clipboard => {
+                if b.kind != BuddyKind::Raccoon {
+                    return;
+                }
+                b.mode = Mode::Hop;
+                b.until = now + ms(3200);
+                b.prop = (RaccoonProp::Bulb, now + ms(4200));
+                b.bubble = Some(("Idea saved!".into(), now + ms(3600)));
+            }
+            BuddyEv::Water => {
+                if b.kind != BuddyKind::Raccoon {
+                    return;
+                }
+                b.mode = Mode::Idle;
+                b.until = now + ms(6000);
+                b.prop = (RaccoonProp::Water, now + ms(6000));
+                b.bubble = Some(("Refill your creative fuel!".into(), now + ms(6000)));
+            }
+            BuddyEv::EyeBreak => {
+                if b.kind != BuddyKind::Raccoon {
+                    return;
+                }
+                b.mode = Mode::Hop;
+                b.until = now + ms(6000);
+                b.prop = (RaccoonProp::Stretch, now + ms(6000));
+                let q = if b.rnd() % 2 == 0 {
+                    "Time to stretch your paws?"
+                } else {
+                    "Step back and admire"
+                };
+                b.bubble = Some((q.into(), now + ms(6000)));
+            }
+            BuddyEv::Charging => {
+                if b.kind != BuddyKind::Raccoon {
+                    return;
+                }
+                b.mode = Mode::Cheer;
+                b.until = now + ms(3500);
+                b.bubble = Some(("Full palette of energy!".into(), now + ms(3800)));
+            }
         }
         self.buddy_start_anim();
     }
 
     /// Called whenever the battery level is read.
     pub fn buddy_battery(&mut self, pct: u8, charging: bool) {
-        let warn = {
+        let (warn, plugged_in, is_raccoon) = {
             let Some(b) = self.buddy.as_mut() else { return };
-            if charging || pct > 20 {
+            let became_charging = charging && !b.was_charging;
+            b.was_charging = charging;
+            let warn = if charging || pct > 20 {
                 b.low_warned = false;
                 false
             } else if !b.low_warned {
@@ -496,10 +587,14 @@ impl App {
                 true
             } else {
                 false
-            }
+            };
+            (warn, became_charging, b.kind == BuddyKind::Raccoon)
         };
         if warn {
-            self.buddy_event_bubble("Low battery", 5000);
+            let msg = if is_raccoon { "Running low on paint..." } else { "Low battery" };
+            self.buddy_event_bubble(msg, 5000);
+        } else if plugged_in && is_raccoon {
+            self.buddy_event(BuddyEv::Charging);
         }
     }
 
@@ -508,6 +603,9 @@ impl App {
         let th = theme(light);
         let scale = self.scale;
         let mon = self.mon;
+        let zone = self.buddy_zone();
+        let focus_active = self.timer_running() && !self.break_mode;
+        let now = Instant::now();
         let cursor = unsafe {
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
@@ -516,6 +614,13 @@ impl App {
         let Some(b) = self.buddy.as_mut() else { return };
         if !b.shown {
             return;
+        }
+        b.focus_active = focus_active;
+        if b.prop.0 != RaccoonProp::None && now >= b.prop.1 {
+            b.prop.0 = RaccoonProp::None;
+        }
+        if let Some((zl, zr)) = zone {
+            b.x = b.x.clamp(zl, zr);
         }
         let (pw, ph) = ((BW * scale).round() as i32, (BAR_H * scale).round() as i32);
         let cx_px = mon.left as f32 + b.x * scale;
@@ -543,7 +648,9 @@ impl App {
                 &cast::Draw { who, x: SPR_X, y: 28.0 - hop, dir: b.dir, act, p: 0.0, t: b.tick as f32 * 0.066, charge: 0.0 },
             );
         } else {
-            draw_sprite(g, b.kind, &pose, b.mode, b.tick);
+            let show_beret = b.focus_active || b.wear_beret;
+            let show_brush = b.focus_active || b.holding_brush || b.mode == Mode::Dance || b.prop.0 == RaccoonProp::Bulb;
+            draw_sprite(g, b.kind, &pose, b.mode, b.tick, b.prop.0, b.focus_active, show_beret, show_brush);
         }
         if let Some((text, _)) = &b.bubble {
             let n = text.chars().count() as f32;
@@ -585,7 +692,7 @@ pub fn demo_frame(g: &Gfx, id: u8, mode: u8, tick: u32, dir: f32, bubble: Option
         };
         cast::draw_actor(g, &cast::Draw { who, x: SPR_X, y: 28.0, dir, act, p: 0.0, t: tick as f32 * 0.066, charge: 0.0 });
     } else {
-        draw_sprite(g, kind, &pose_for(mode, tick, dir, (0.0, 0.0)), mode, tick);
+        draw_sprite(g, kind, &pose_for(mode, tick, dir, (0.0, 0.0)), mode, tick, RaccoonProp::None, false, false, false);
     }
     if let Some(text) = bubble {
         let n = text.chars().count() as f32;
@@ -693,11 +800,22 @@ fn palette(kind: BuddyKind) -> (Color, Color) {
     match kind {
         BuddyKind::Cat => (Color(0.99, 0.80, 0.62, 1.0), Color(0.9, 0.6, 0.4, 1.0)),
         BuddyKind::Robot => (ROBOT_BONE, ROBOT_SHADE),
+        BuddyKind::Raccoon => (Color(0.56, 0.58, 0.62, 1.0), Color(0.24, 0.25, 0.29, 1.0)),
         BuddyKind::Ronin | BuddyKind::Courier | BuddyKind::Necro => (Color(0.5, 0.5, 0.5, 1.0), Color(0.3, 0.3, 0.3, 1.0)),
     }
 }
 
-fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
+fn draw_sprite(
+    g: &Gfx,
+    kind: BuddyKind,
+    p: &Pose,
+    mode: Mode,
+    tick: u32,
+    prop: RaccoonProp,
+    focus_active: bool,
+    show_beret: bool,
+    show_brush: bool,
+) {
     let cx = SPR_X;
     let d = p.dir;
     let s = -d; // "behind" the character
@@ -723,6 +841,16 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
             g.line((cx + s * 5.0, y0), tip, 2.6, body);
             g.fill_circle(tip.0, tip.1, 1.7, dark);
         }
+        BuddyKind::Raccoon => {
+            let y0 = 24.0 - bob;
+            let tip_x = cx + s * 11.5;
+            let tip_y = 18.0 - bob - p.wag * 2.2;
+            let mid_x = (cx + s * 5.0 + tip_x) * 0.5;
+            let mid_y = (y0 + tip_y) * 0.5;
+            g.line((cx + s * 5.0, y0), (tip_x, tip_y), 4.0, body);
+            g.fill_circle(mid_x, mid_y, 2.1, dark);
+            g.fill_circle(tip_x, tip_y, 2.2, dark);
+        }
         _ => {}
     }
 
@@ -741,6 +869,9 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
     match kind {
         BuddyKind::Cat => {
             g.fill_rrect(Rect::new(cx - 3.2, 20.5 - bob, 6.4, 5.0), 2.5, Color(1.0, 1.0, 1.0, 0.55));
+        }
+        BuddyKind::Raccoon => {
+            g.fill_rrect(Rect::new(cx - 3.4, 20.2 - bob, 6.8, 5.2), 2.6, Color(0.84, 0.85, 0.88, 0.75));
         }
         BuddyKind::Robot => {
             // three little equaliser bars on the chest, like the logo; they dance with the music
@@ -789,6 +920,26 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
                 );
             }
         }
+        BuddyKind::Raccoon => {
+            for sx in [-1.0f32, 1.0] {
+                g.fill_poly(
+                    &[
+                        (cx + sx * 7.5, hy - 2.2),
+                        (cx + sx * 6.4, hy - 9.2),
+                        (cx + sx * 2.0, hy - 6.4),
+                    ],
+                    dark,
+                );
+                g.fill_poly(
+                    &[
+                        (cx + sx * 6.3, hy - 3.4),
+                        (cx + sx * 5.8, hy - 7.4),
+                        (cx + sx * 3.3, hy - 5.8),
+                    ],
+                    Color(0.86, 0.87, 0.90, 0.95),
+                );
+            }
+        }
         BuddyKind::Robot => {
             g.line((cx, hy - 6.4), (cx, hy - 8.4), 1.2, dark);
             if mode != Mode::Sleep {
@@ -805,6 +956,16 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
         g.fill_rrect(Rect::new(cx - 6.4, hy - 4.6, 12.8, 9.0), 2.6, ROBOT_SCREEN);
     } else {
         g.fill_circle(cx, hy, hr, body);
+        if kind == BuddyKind::Raccoon {
+            for sx in [-1.0f32, 1.0] {
+                g.fill_rrect(Rect::new(cx + sx * 3.3 - 3.1, hy - 2.0, 6.2, 4.4), 2.2, dark);
+            }
+            g.fill_rrect(Rect::new(cx - 3.6, hy + 1.8, 7.2, 4.4), 2.2, Color(0.88, 0.89, 0.92, 0.95));
+            if show_beret {
+                g.fill_rrect(Rect::new(cx - 7.8, hy - 8.8, 15.0, 4.6), 2.3, Color(0.84, 0.16, 0.20, 1.0));
+                g.line((cx + s * 1.5, hy - 8.8), (cx + s * 2.5, hy - 10.6), 1.3, Color(0.84, 0.16, 0.20, 1.0));
+            }
+        }
     }
 
     // face
@@ -824,6 +985,17 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
             (BuddyKind::Robot, Eyes::Happy) => {
                 g.line((ex - 1.6, ey + 0.8), (ex, ey - 0.8), 1.1, ROBOT_BLUE);
                 g.line((ex, ey - 0.8), (ex + 1.6, ey + 0.8), 1.1, ROBOT_BLUE);
+            }
+            (BuddyKind::Raccoon, Eyes::Open) => {
+                g.fill_rrect(Rect::new(ex - 1.7, ey - 1.0, 3.4, 2.2), 1.0, Color::white(1.0));
+                g.fill_circle(ex + lx * 0.5, ey, 0.7, ink);
+            }
+            (BuddyKind::Raccoon, Eyes::Closed) => {
+                g.line((ex - 1.5, ey), (ex + 1.5, ey), 1.0, Color::white(0.9));
+            }
+            (BuddyKind::Raccoon, Eyes::Happy) => {
+                g.line((ex - 1.5, ey + 0.6), (ex, ey - 0.8), 1.0, Color::white(1.0));
+                g.line((ex, ey - 0.8), (ex + 1.5, ey + 0.6), 1.0, Color::white(1.0));
             }
             (_, Eyes::Open) => {
                 g.fill_circle(ex, ey, 1.45, ink);
@@ -865,11 +1037,72 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
         g.fill_poly(&[(bx, by), (bx - 4.2, by - 2.4), (bx - 4.2, by + 2.4)], pink);
         g.fill_poly(&[(bx, by), (bx + 4.2, by - 2.4), (bx + 4.2, by + 2.4)], pink);
         g.fill_circle(bx, by, 1.5, Color(1.0, 0.75, 0.85, 1.0));
+    } else if matches!(kind, BuddyKind::Raccoon) {
+        g.fill_circle(mx, hy + 2.5 + ly * 0.3, 0.95, ink);
+        if p.open_mouth {
+            g.fill_circle(mx, my, 1.2, ink);
+        } else {
+            g.line((mx - 1.4, my - 0.2), (mx, my + 0.6), 0.8, ink);
+            g.line((mx, my + 0.6), (mx + 1.4, my - 0.2), 0.8, ink);
+        }
     } else if p.open_mouth {
         g.fill_circle(mx, my, 1.4, ink);
     } else if p.eyes != Eyes::Closed || mode != Mode::Sleep {
         g.line((mx - 1.5, my - 0.3), (mx, my + 0.7), 0.8, ink);
         g.line((mx, my + 0.7), (mx + 1.5, my - 0.3), 0.8, ink);
+    }
+
+    // Creative Raccoon props (Issue #43): paintbrush, palette, easel (Focus), water glass, glowing lightbulb
+    if kind == BuddyKind::Raccoon {
+        let wood = Color(0.62, 0.40, 0.22, 1.0);
+        let paint_tip = Color(0.24, 0.72, 0.92, 1.0);
+        if prop == RaccoonProp::Water {
+            let gx = cx + d * 8.5 - 2.6;
+            let gy = 18.5 - bob;
+            g.fill_rrect(Rect::new(gx, gy, 5.2, 7.2), 1.0, Color(0.85, 0.95, 1.0, 0.55));
+            g.fill_rrect(Rect::new(gx + 0.6, gy + 2.6, 4.0, 4.0), 0.6, Color(0.32, 0.74, 0.96, 0.90));
+            g.stroke_rrect(Rect::new(gx, gy, 5.2, 7.2), 1.0, Color(0.95, 0.98, 1.0, 0.90), 0.9);
+        } else if prop == RaccoonProp::Stretch {
+            for sx in [-1.0f32, 1.0] {
+                let up = ((tick as f32 * 0.45).sin().abs()) * 2.5;
+                g.line((cx + sx * 6.0, 20.5 - bob), (cx + sx * 8.6, 12.5 - bob - up), 2.0, body);
+                g.fill_circle(cx + sx * 8.6, 12.0 - bob - up, 1.3, dark);
+            }
+        } else if mode == Mode::Sleep {
+            if show_brush {
+                g.line((cx + d * 8.0, 26.8), (cx + d * 15.0, 26.8), 1.5, wood);
+                g.fill_circle(cx + d * 15.6, 26.8, 1.2, paint_tip);
+            }
+        } else if show_brush {
+            let px = cx + s * 7.8;
+            let py = 21.8 - bob;
+            g.fill_rrect(Rect::new(px - 3.6, py - 2.6, 7.2, 5.2), 2.4, Color(0.82, 0.64, 0.42, 1.0));
+            g.fill_circle(px - 1.5, py - 0.8, 0.8, Color(0.92, 0.28, 0.28, 1.0));
+            g.fill_circle(px + 0.4, py - 1.2, 0.8, Color(0.98, 0.82, 0.22, 1.0));
+            g.fill_circle(px + 1.6, py + 0.5, 0.8, paint_tip);
+            let (bx0, by0, bx1, by1) = if mode == Mode::Dance {
+                let sway = (tick as f32 * 0.45).sin() * 4.5;
+                (cx + d * 6.5, 20.5 - bob, cx + d * 9.5 + sway, 10.5 - bob)
+            } else {
+                (cx + d * 6.0, 22.0 - bob, cx + d * 10.2, 12.5 - bob)
+            };
+            g.line((bx0, by0), (bx1, by1), 1.6, wood);
+            g.fill_circle(bx1, by1, 1.4, paint_tip);
+        }
+        if focus_active && prop == RaccoonProp::None {
+            let ex = cx + d * 12.5;
+            g.line((ex - 2.5, 27.6), (ex, 17.5), 1.1, wood);
+            g.line((ex + 2.5, 27.6), (ex, 17.5), 1.1, wood);
+            g.fill_rrect(Rect::new(ex - 3.6, 17.8, 7.2, 5.8), 0.7, Color(0.97, 0.96, 0.93, 1.0));
+            g.line((ex - 2.4, 21.8), (ex + 2.0, 19.2), 1.1, paint_tip);
+        }
+        if prop == RaccoonProp::Bulb {
+            let glow = 0.7 + 0.3 * (tick as f32 * 0.5).sin().abs();
+            let ly = 4.5 - (tick as f32 * 0.35).sin().abs() * 1.5;
+            g.fill_circle(cx, ly, 4.2, Color(1.0, 0.90, 0.30, 0.30 * glow));
+            g.fill_circle(cx, ly, 2.3, Color(1.0, 0.92, 0.36, 1.0));
+            g.fill_rrect(Rect::new(cx - 1.0, ly + 2.0, 2.0, 1.5), 0.4, Color(0.65, 0.65, 0.70, 1.0));
+        }
     }
 
     // little extras per mode
@@ -925,6 +1158,40 @@ pub fn draw_peek(g: &Gfx, kind: BuddyKind, cx: f32, base: f32, k: f32, t: f32) {
             }
             g.fill_circle(cx, top + 10.6, 0.8, pink);
         }
+        BuddyKind::Raccoon => {
+            let ink = Color(0.13, 0.12, 0.17, 1.0);
+            for sx in [-1.0f32, 1.0] {
+                g.fill_poly(&[(cx + sx * 7.5, top + 5.8), (cx + sx * 6.4, top - 1.2), (cx + sx * 2.0, top + 1.6)], dark);
+                g.fill_poly(&[(cx + sx * 6.3, top + 4.6), (cx + sx * 5.8, top + 0.6), (cx + sx * 3.3, top + 2.2)], Color(0.86, 0.87, 0.90, 0.95));
+            }
+            g.fill_circle(cx, top + 8.0, 8.0, body);
+            for sx in [-1.0f32, 1.0] {
+                g.fill_rrect(Rect::new(cx + sx * 3.3 - 3.1, top + 6.0, 6.2, 4.4), 2.2, dark);
+                g.fill_rrect(Rect::new(cx + sx * 3.3 - 1.6 + look * 0.4, top + 7.0, 3.2, 2.2), 1.0, Color::white(1.0));
+                g.fill_circle(cx + sx * 3.3 + look * 0.6, top + 8.1, 0.7, ink);
+            }
+            g.fill_rrect(Rect::new(cx - 3.6, top + 9.8, 7.2, 4.4), 2.2, Color(0.88, 0.89, 0.92, 0.95));
+            g.fill_circle(cx, top + 10.6, 0.95, ink);
+        }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raccoon_id_and_quotes() {
+        assert!(matches!(BuddyKind::from_id(9), Some(BuddyKind::Raccoon)));
+        assert!(BuddyKind::Raccoon.quote(0).is_some());
+    }
+
+    #[test]
+    fn buddy_zone_stays_visible_with_stats() {
+        assert!(compute_buddy_zone(1536.0, 1536.0 - 462.0, 176.0).is_some());
+        assert!(compute_buddy_zone(1536.0, 1536.0 - 462.0, 296.0).is_some());
+        assert!(compute_buddy_zone(1366.0, 1366.0 - 462.0, 176.0).is_some());
+        assert!(compute_buddy_zone(1280.0, 1280.0 - 462.0, 296.0).is_some());
     }
 }
