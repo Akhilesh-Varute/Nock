@@ -387,7 +387,7 @@ impl App {
 
         if let Some((cpu, mem)) = stats {
             // read-out only: not clickable, so it is not in `hits`
-            let r = item(118.0);
+            let r = item(128.0);
             g.text(&format!("CPU {cpu}%  RAM {mem}%"), r, &f.small, th.t2, Align::Center);
         }
         bar.left_x = x;

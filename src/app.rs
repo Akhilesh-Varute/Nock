@@ -733,7 +733,7 @@ impl App {
         }
     }
 
-    fn target_size(&self) -> (f32, f32) {
+    pub(crate) fn target_size(&self) -> (f32, f32) {
         if self.expanded {
             (EXP_W, EXP_H)
         } else if self.alerting() {
@@ -1409,7 +1409,8 @@ impl App {
                 self.batt_warned = false;
             } else if b.percent <= 15 && !self.batt_warned {
                 self.batt_warned = true;
-                self.buddy_say("Battery is low, find a charger", 6000);
+                let msg = if self.cfg.buddy == 9 { "Running low on paint..." } else { "Battery is low, find a charger" };
+                self.buddy_say(msg, 6000);
                 self.pill_alert("Battery low", 60);
                 self.chime();
             }
@@ -1428,7 +1429,11 @@ impl App {
     }
 
     fn eye_reminder(&mut self) {
-        self.buddy_say("Look at something far away for 20 seconds", 7000);
+        if self.cfg.buddy == 9 {
+            self.buddy_event(crate::buddy::BuddyEv::EyeBreak);
+        } else {
+            self.buddy_say("Look at something far away for 20 seconds", 7000);
+        }
         if !self.expanded && !self.timer_running() {
             self.alert_msg = "Look away";
             self.alert_until = Some(Instant::now() + std::time::Duration::from_secs(20));
@@ -1444,7 +1449,11 @@ impl App {
     }
 
     fn water_reminder(&mut self) {
-        self.buddy_say("Time to drink some water!", 6000);
+        if self.cfg.buddy == 9 {
+            self.buddy_event(crate::buddy::BuddyEv::Water);
+        } else {
+            self.buddy_say("Time to drink some water!", 6000);
+        }
         if !self.expanded && !self.timer_running() {
             self.alert_msg = "Drink water";
             self.alert_until = Some(Instant::now() + std::time::Duration::from_secs(10));
@@ -1458,6 +1467,7 @@ impl App {
         store::save_config(&self.cfg);
         self.sync_stats();
         self.render_bar();
+        self.sync_buddy();
     }
 
     fn on_stats_tick(&mut self) {
@@ -1477,6 +1487,7 @@ impl App {
             self.stats = now;
             if on_bar {
                 self.render_bar();
+                self.sync_buddy();
             }
             if on_pill && !self.expanded {
                 // the slot only changes width when the first sample arrives
@@ -2607,6 +2618,7 @@ impl App {
         self.clips.insert(0, text);
         self.clips.truncate(20);
         self.clip_scroll = 0;
+        self.buddy_event(crate::buddy::BuddyEv::Clipboard);
         if self.expanded && self.page == Page::Clipboard {
             self.render();
         }
