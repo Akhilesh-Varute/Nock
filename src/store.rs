@@ -99,6 +99,28 @@ pub struct Config {
     pub auto_close: bool,
     /// Which display the notch and bar live on: 0 = primary, 1.. = that display.
     pub monitor: u8,
+    /// Minutes of user inactivity before OLED/idle auto-dimming starts (0 = off).
+    pub oled_idle_min: u8,
+    /// Target brightness percent during OLED auto-dimming (e.g. 10%).
+    pub oled_idle_target: u8,
+    /// Step size in percent for hotkey and wheel brightness changes (e.g. 1, 2, 5, 10).
+    pub bri_step: u8,
+    /// Dimmer overlay tint: false = neutral dark, true = warm amber (blue-light cut).
+    pub filter_amber: bool,
+    /// Remember and restore last brightness and filter levels across restarts.
+    pub remember_bri: bool,
+    /// Last saved internal panel brightness.
+    pub saved_bri_internal: u8,
+    /// Last saved external display brightness.
+    pub saved_bri_external: u8,
+    /// Last saved filter percent.
+    pub saved_filter_pct: u8,
+    /// Link all monitor brightness sliders together.
+    pub link_sliders: bool,
+    /// Link external display contrast to brightness changes (relative delta).
+    pub link_contrast: bool,
+    /// Minutes between periodic brightness re-apply (0 = off).
+    pub reapply_min: u8,
 }
 
 const DEFAULT_CONFIG: &str = "\
@@ -205,6 +227,17 @@ pub fn load_config() -> Config {
         hotkeys: 1,
         calendar_url: String::new(),
         monitor: 0,
+        oled_idle_min: 0,
+        oled_idle_target: 10,
+        bri_step: 5,
+        filter_amber: false,
+        remember_bri: true,
+        saved_bri_internal: 80,
+        saved_bri_external: 80,
+        saved_filter_pct: 30,
+        link_sliders: false,
+        link_contrast: false,
+        reapply_min: 0,
     };
     for line in text.lines() {
         let line = line.trim();
@@ -251,13 +284,24 @@ pub fn load_config() -> Config {
                     Ok(b) if b <= 8 => b,
                     _ => 5,
                 },
+                "oled_idle_min" => cfg.oled_idle_min = v.trim().parse::<u8>().unwrap_or(0).min(60),
+                "oled_idle_target" => cfg.oled_idle_target = v.trim().parse::<u8>().unwrap_or(10).min(100),
+                "bri_step" => cfg.bri_step = v.trim().parse::<u8>().unwrap_or(5).clamp(1, 50),
+                "filter_amber" => cfg.filter_amber = on,
+                "remember_bri" => cfg.remember_bri = on,
+                "saved_bri_internal" => cfg.saved_bri_internal = v.trim().parse::<u8>().unwrap_or(80).min(100),
+                "saved_bri_external" => cfg.saved_bri_external = v.trim().parse::<u8>().unwrap_or(80).min(100),
+                "saved_filter_pct" => cfg.saved_filter_pct = v.trim().parse::<u8>().unwrap_or(30).min(70),
+                "link_sliders" => cfg.link_sliders = on,
+                "link_contrast" => cfg.link_contrast = on,
+                "reapply_min" => cfg.reapply_min = v.trim().parse::<u8>().unwrap_or(0).min(240),
                 _ => {}
             }
         }
     }
     // A config file from an older version lacks the newer settings: write the
     // file back with every setting present (keeping the user's values).
-    let keys = ["hover_expand", "eq_animation", "clock_24h", "reserve_space", "top_bar", "buddy", "scenes", "scene_min", "stats", "clock_style", "water_min", "auto_break", "eye_min", "start_menu", "fs_hide", "auto_hide", "smart_hide", "auto_close", "smart", "calendar_url", "smart_sound", "monitor", "idle_glance", "idle_focus_bar", "idle_meeting_hours", "day_line", "day_start", "day_end", "idle_cycle", "state_dot", "peek", "hotkeys"];
+    let keys = ["hover_expand", "eq_animation", "clock_24h", "reserve_space", "top_bar", "buddy", "scenes", "scene_min", "stats", "clock_style", "water_min", "auto_break", "eye_min", "start_menu", "fs_hide", "auto_hide", "smart_hide", "auto_close", "smart", "calendar_url", "smart_sound", "monitor", "idle_glance", "idle_focus_bar", "idle_meeting_hours", "day_line", "day_start", "day_end", "idle_cycle", "state_dot", "peek", "hotkeys", "oled_idle_min", "oled_idle_target", "bri_step", "filter_amber", "remember_bri", "saved_bri_internal", "saved_bri_external", "saved_filter_pct", "link_sliders", "link_contrast", "reapply_min"];
     let present = |k: &str| text.lines().any(|l| l.trim().split_once('=').map(|(a, _)| a.trim() == k).unwrap_or(false));
     if keys.iter().any(|k| !present(k)) {
         save_config(&cfg);
@@ -268,7 +312,7 @@ pub fn load_config() -> Config {
 pub fn save_config(c: &Config) {
     let b = |v: bool| if v { 1 } else { 0 };
     let text = format!(
-        "# Nock settings (1 = on, 0 = off)\nhover_expand={}\neq_animation={}\nclock_24h={}\nreserve_space={}\ntop_bar={}\n# buddy: 0 = off, 2 = cat, 5 = robot, 6 = ronin, 7 = courier, 8 = necromancer (1, 3 and 4 were retired and now give the robot)\nbuddy={}\n# fight scenes now and then (needs a buddy): 1 = on\nscenes={}\n# average minutes between scenes (1 to 60)\nscene_min={}\n# CPU and memory read-out on the top bar: 1 = on\nstats={}\n# top bar clock: 0 = digital, 1 = analog, 2 = binary, 3 = countdown to Friday\nclock_style={}\n# minutes between water reminders (0 = off)\nwater_min={}\n# after a focus session start a 5 minute break, then focus again: 1 = on\nauto_break={}\n# minutes between look-away reminders for your eyes (0 = off)\neye_min={}\n# a Start Menu shortcut so typing Nock in Windows search finds it: 1 = on\nstart_menu={}\n# hide the notch and bar while a full-screen app or game is in front: 1 = on\nfs_hide={}\n# keep the notch and bar hidden until the pointer touches the top edge: 1 = on\nauto_hide={}\n# fade the notch out while a window covers it, and back in when the window moves away: 1 = on\nsmart_hide={}\n# close the open panel when the pointer leaves it or another window comes to the front: 1 = on\nauto_close={}\n# smart notch hints (low battery, take a break after 90 min at the PC, link/code copied): 1 = on\nsmart={}\n# calendar link (Google: Settings > your calendar > Secret address in iCal format) for meeting hints; empty = off\ncalendar_url={}\n# a short chime with meeting, low battery and break hints: 1 = on\nsmart_sound={}\n# display for the notch and bar: 0 = primary, 2 = second display, and so on\nmonitor={}\n# extra beside the idle clock: 0 = off, 1 = tasks left, 2 = focus minutes today, 3 = CPU and RAM, 4 = next meeting\nidle_glance={}\n# progress line on the notch while a focus session runs: 1 = on\nidle_focus_bar={}\n# next meeting glance (idle_glance=4) shows meetings starting within this many hours (1 to 12)\nidle_meeting_hours={}\n# thin line along the bottom of the idle notch: how much of your workday has passed: 1 = on\nday_line={}\n# workday for the day line, in hours (0 to 24)\nday_start={}\nday_end={}\n# scroll up over the idle notch cycles time, date, tasks left and focus today: 1 = on\nidle_cycle={}\n# a state glyph on the notch: dot, ring (mic in use), amber square (battery low), arc (focus session): 1 = on\nstate_dot={}\n# now and then the buddy peeks over the bottom edge of the notch (robot and kitty): 1 = on\npeek={}\n# global shortcuts for N (pin), T (quick add), H (hide): 1 = Ctrl+Alt, 2 = Ctrl+Shift+Alt (keeps AltGr+N/T/H free for typing), 0 = off\nhotkeys={}\n",
+        "# Nock settings (1 = on, 0 = off)\nhover_expand={}\neq_animation={}\nclock_24h={}\nreserve_space={}\ntop_bar={}\n# buddy: 0 = off, 2 = cat, 5 = robot, 6 = ronin, 7 = courier, 8 = necromancer (1, 3 and 4 were retired and now give the robot)\nbuddy={}\n# fight scenes now and then (needs a buddy): 1 = on\nscenes={}\n# average minutes between scenes (1 to 60)\nscene_min={}\n# CPU and memory read-out on the top bar: 1 = on\nstats={}\n# top bar clock: 0 = digital, 1 = analog, 2 = binary, 3 = countdown to Friday\nclock_style={}\n# minutes between water reminders (0 = off)\nwater_min={}\n# after a focus session start a 5 minute break, then focus again: 1 = on\nauto_break={}\n# minutes between look-away reminders for your eyes (0 = off)\neye_min={}\n# a Start Menu shortcut so typing Nock in Windows search finds it: 1 = on\nstart_menu={}\n# hide the notch and bar while a full-screen app or game is in front: 1 = on\nfs_hide={}\n# keep the notch and bar hidden until the pointer touches the top edge: 1 = on\nauto_hide={}\n# fade the notch out while a window covers it, and back in when the window moves away: 1 = on\nsmart_hide={}\n# close the open panel when the pointer leaves it or another window comes to the front: 1 = on\nauto_close={}\n# smart notch hints (low battery, take a break after 90 min at the PC, link/code copied): 1 = on\nsmart={}\n# calendar link (Google: Settings > your calendar > Secret address in iCal format) for meeting hints; empty = off\ncalendar_url={}\n# a short chime with meeting, low battery and break hints: 1 = on\nsmart_sound={}\n# display for the notch and bar: 0 = primary, 2 = second display, and so on\nmonitor={}\n# extra beside the idle clock: 0 = off, 1 = tasks left, 2 = focus minutes today, 3 = CPU and RAM, 4 = next meeting\nidle_glance={}\n# progress line on the notch while a focus session runs: 1 = on\nidle_focus_bar={}\n# next meeting glance (idle_glance=4) shows meetings starting within this many hours (1 to 12)\nidle_meeting_hours={}\n# thin line along the bottom of the idle notch: how much of your workday has passed: 1 = on\nday_line={}\n# workday for the day line, in hours (0 to 24)\nday_start={}\nday_end={}\n# scroll up over the idle notch cycles time, date, tasks left and focus today: 1 = on\nidle_cycle={}\n# a state glyph on the notch: dot, ring (mic in use), amber square (battery low), arc (focus session): 1 = on\nstate_dot={}\n# now and then the buddy peeks over the bottom edge of the notch (robot and kitty): 1 = on\npeek={}\n# global shortcuts for N (pin), T (quick add), H (hide): 1 = Ctrl+Alt, 2 = Ctrl+Shift+Alt (keeps AltGr+N/T/H free for typing), 0 = off\nhotkeys={}\noled_idle_min={}\noled_idle_target={}\nbri_step={}\nfilter_amber={}\nremember_bri={}\nsaved_bri_internal={}\nsaved_bri_external={}\nsaved_filter_pct={}\nlink_sliders={}\nlink_contrast={}\nreapply_min={}\n",
         b(c.hover_expand),
         b(c.eq_animation),
         b(c.clock_24h),
@@ -300,7 +344,18 @@ pub fn save_config(c: &Config) {
         b(c.idle_cycle),
         b(c.state_dot),
         b(c.peek),
-        c.hotkeys
+        c.hotkeys,
+        c.oled_idle_min,
+        c.oled_idle_target,
+        c.bri_step,
+        b(c.filter_amber),
+        b(c.remember_bri),
+        c.saved_bri_internal,
+        c.saved_bri_external,
+        c.saved_filter_pct,
+        b(c.link_sliders),
+        b(c.link_contrast),
+        c.reapply_min
     );
     let _ = fs::write(data_dir().join("config.ini"), text);
 }

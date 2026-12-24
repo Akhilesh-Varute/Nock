@@ -170,6 +170,11 @@ fn main() -> Result<()> {
                 let _ = RegisterHotKey(Some(hwnd), id, mods, key as u32);
             }
         }
+        // Brightness hotkeys: Ctrl+Alt+PageUp/PageDown and Ctrl+Alt+Up/Down
+        let _ = RegisterHotKey(Some(hwnd), 4, MOD_CONTROL | MOD_ALT, VK_PRIOR.0 as u32);
+        let _ = RegisterHotKey(Some(hwnd), 5, MOD_CONTROL | MOD_ALT, VK_NEXT.0 as u32);
+        let _ = RegisterHotKey(Some(hwnd), 6, MOD_CONTROL | MOD_ALT, VK_UP.0 as u32);
+        let _ = RegisterHotKey(Some(hwnd), 7, MOD_CONTROL | MOD_ALT, VK_DOWN.0 as u32);
         let _ = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
@@ -306,11 +311,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match wp.0 {
                 2 => a.toggle_tucked(),
                 3 => a.quick_capture(),
+                4 | 6 => a.adjust_brightness(a.cfg.bri_step as i32),
+                5 | 7 => a.adjust_brightness(-(a.cfg.bri_step as i32)),
                 _ => a.toggle_pinned_open(),
             }
         }
         WM_DPICHANGED => a.on_display_change((wp.0 & 0xffff) as f32 / 96.0),
-        WM_DISPLAYCHANGE => a.on_display_change(sys::scale_of(sys::pick_monitor(a.cfg.monitor))),
+        WM_DISPLAYCHANGE => {
+            crate::filter::update_geometry();
+            a.on_display_change(sys::scale_of(sys::pick_monitor(a.cfg.monitor)))
+        }
         WM_TRAY => on_tray(hwnd, a, lp),
         WM_DESTROY => {
             sys::reserve_top(hwnd, &RECT::default(), 0);
@@ -508,6 +518,47 @@ fn on_tray(hwnd: HWND, a: &mut App, lp: LPARAM) {
             }
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        if let Ok(bsub) = CreatePopupMenu() {
+            let _ = AppendMenuW(bsub, MF_STRING, 178, w!("Detect monitors"));
+            let _ = AppendMenuW(bsub, MF_STRING, 160, w!("Turn off display(s)"));
+            let _ = AppendMenuW(bsub, MF_SEPARATOR, 0, PCWSTR::null());
+            let ls = if a.cfg.link_sliders { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = AppendMenuW(bsub, MF_STRING | ls, 179, w!("Link sliders together"));
+            let lc = if a.cfg.link_contrast { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = AppendMenuW(bsub, MF_STRING | lc, 180, w!("Link brightness & contrast"));
+            let _ = AppendMenuW(bsub, MF_SEPARATOR, 0, PCWSTR::null());
+            if let Ok(sub) = CreatePopupMenu() {
+                let cur = a.cfg.oled_idle_min;
+                for (i, (mins, name)) in [(0u8, w!("Off")), (2, w!("After 2 minutes")), (5, w!("After 5 minutes")), (10, w!("After 10 minutes")), (15, w!("After 15 minutes"))].into_iter().enumerate() {
+                    let m = if cur == mins { MF_CHECKED } else { MF_UNCHECKED };
+                    let _ = AppendMenuW(sub, MF_STRING | m, 161 + i, name);
+                }
+                let _ = AppendMenuW(bsub, MF_POPUP, sub.0 as usize, w!("OLED auto-dimming"));
+            }
+            if let Ok(sub) = CreatePopupMenu() {
+                let cur = a.cfg.reapply_min;
+                for (i, (mins, name)) in [(0u8, w!("Off")), (1, w!("Every 1 minute")), (5, w!("Every 5 minutes")), (15, w!("Every 15 minutes")), (30, w!("Every 30 minutes")), (60, w!("Every hour"))].into_iter().enumerate() {
+                    let m = if cur == mins { MF_CHECKED } else { MF_UNCHECKED };
+                    let _ = AppendMenuW(sub, MF_STRING | m, 181 + i, name);
+                }
+                let _ = AppendMenuW(bsub, MF_POPUP, sub.0 as usize, w!("Reapply brightness"));
+            }
+            if let Ok(sub) = CreatePopupMenu() {
+                let cur = a.cfg.bri_step;
+                for (i, (step, name)) in [(1u8, w!("1%")), (2, w!("2%")), (5, w!("5% (default)")), (10, w!("10%")), (15, w!("15%")), (20, w!("20%"))].into_iter().enumerate() {
+                    let m = if cur == step { MF_CHECKED } else { MF_UNCHECKED };
+                    let _ = AppendMenuW(sub, MF_STRING | m, 170 + i, name);
+                }
+                let _ = AppendMenuW(bsub, MF_POPUP, sub.0 as usize, w!("Brightness hotkey step"));
+            }
+            let _ = AppendMenuW(bsub, MF_SEPARATOR, 0, PCWSTR::null());
+            let amb = if a.cfg.filter_amber { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = AppendMenuW(bsub, MF_STRING | amb, 176, w!("Warm amber night dimmer tint"));
+            let rem = if a.cfg.remember_bri { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = AppendMenuW(bsub, MF_STRING | rem, 177, w!("Remember last brightness"));
+            let _ = AppendMenuW(menu, MF_POPUP, bsub.0 as usize, w!("Brightness & displays"));
+        }
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING | auto, 1, w!("Start with Windows"));
         let sm = if a.cfg.start_menu { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(menu, MF_STRING | sm, 14, w!("Show in Start menu and search"));
@@ -576,6 +627,15 @@ fn on_tray(hwnd: HWND, a: &mut App, lp: LPARAM) {
             70..=74 => a.set_water_min([0u16, 30, 45, 60, 90][(cmd.0 - 70) as usize]),
             100..=116 => a.set_monitor((cmd.0 - 100) as u8),
             31..=45 => a.play_scene((cmd.0 - 31) as usize),
+            160 => sys::turn_off_screens(),
+            161..=165 => a.set_oled_idle_min([0u8, 2, 5, 10, 15][(cmd.0 - 161) as usize]),
+            170..=175 => a.set_bri_step([1u8, 2, 5, 10, 15, 20][(cmd.0 - 170) as usize]),
+            176 => a.toggle_filter_amber(),
+            177 => a.toggle_remember_bri(),
+            178 => a.detect_monitors(),
+            179 => a.toggle_link_sliders(),
+            180 => a.toggle_link_contrast(),
+            181..=186 => a.set_reapply_min([0u8, 1, 5, 15, 30, 60][(cmd.0 - 181) as usize]),
             9 => {
                 // Clean up, then end the process outright so no helper thread,
                 // hook or COM apartment can keep notch.exe alive.
