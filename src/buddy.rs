@@ -26,6 +26,15 @@ const SPR_X: f32 = 342.0;
 pub const T_BUDDY: usize = 14;
 pub const T_BWAKE: usize = 15;
 
+pub(crate) fn is_winter_date(mo: u32, day: u32) -> bool {
+    mo == 12 && (20..=27).contains(&day)
+}
+
+pub fn is_winter_week() -> bool {
+    let (_, mo, day, ..) = sys::local_time();
+    is_winter_date(mo, day)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum BuddyKind {
     Cat,
@@ -34,6 +43,7 @@ pub enum BuddyKind {
     Ronin,
     Courier,
     Necro,
+    Santa,
 }
 
 impl BuddyKind {
@@ -52,6 +62,16 @@ impl BuddyKind {
             BuddyKind::Ronin => &["Patience.", "The blade is quiet.", "One cut.", "Rain will come.", "Breathe.", "Hm."],
             BuddyKind::Courier => &["Delivery's late. Again.", "Not my problem.", "Neon never sleeps.", "Fast lane.", "Tip me.", "Zero ping."],
             BuddyKind::Necro => &["Rise.", "Death is a pause.", "Mind the bones.", "Souls. So many.", "Hush...", "Not dead yet?"],
+            BuddyKind::Santa => &[
+                "Ho ho ho!",
+                "Checking twice!",
+                "Sleigh's tuned up!",
+                "Cookies? Yes please.",
+                "All tests are nice!",
+                "Cocoa break?",
+                "Mind the chimney!",
+                "Merry coding!",
+            ],
             _ => return None,
         };
         Some(list[(r as usize) % list.len()])
@@ -66,6 +86,7 @@ impl BuddyKind {
             6 => Some(BuddyKind::Ronin),
             7 => Some(BuddyKind::Courier),
             8 => Some(BuddyKind::Necro),
+            9 => Some(BuddyKind::Santa),
             _ => None,
         }
     }
@@ -259,6 +280,7 @@ impl App {
 
     fn buddy_sleep_soon(&mut self) {
         let d = match self.buddy.as_mut() {
+            Some(b) if b.kind == BuddyKind::Santa || is_winter_week() => 5_000 + b.rnd() % 6_000,
             Some(b) => 25_000 + b.rnd() % 45_000,
             None => return,
         };
@@ -295,6 +317,17 @@ impl App {
             b.mode = Mode::Dance;
             b.until = now + ms(5500);
             b.bubble = Some(("\u{266A}".into(), now + ms(5500)));
+        } else if b.kind == BuddyKind::Santa && b.rnd() % 3 == 0 {
+            b.mode = Mode::Cheer;
+            b.until = now + ms(4200);
+            let r = b.rnd();
+            if let Some(q) = b.kind.quote(r) {
+                b.bubble = Some((q.into(), now + ms(3600)));
+            }
+        } else if b.kind == BuddyKind::Santa && b.rnd() % 3 == 1 {
+            b.mode = Mode::Dance;
+            b.until = now + ms(4500);
+            b.bubble = Some(("Ho ho ho! \u{2744}".into(), now + ms(3600)));
         } else {
             b.plan = 1 + (b.rnd() % 2) as u8;
             b.target = zl + (zr - zl) * b.rnd_f();
@@ -693,6 +726,7 @@ fn palette(kind: BuddyKind) -> (Color, Color) {
     match kind {
         BuddyKind::Cat => (Color(0.99, 0.80, 0.62, 1.0), Color(0.9, 0.6, 0.4, 1.0)),
         BuddyKind::Robot => (ROBOT_BONE, ROBOT_SHADE),
+        BuddyKind::Santa => (Color(0.86, 0.16, 0.18, 1.0), Color(0.18, 0.16, 0.20, 1.0)),
         BuddyKind::Ronin | BuddyKind::Courier | BuddyKind::Necro => (Color(0.5, 0.5, 0.5, 1.0), Color(0.3, 0.3, 0.3, 1.0)),
     }
 }
@@ -723,6 +757,13 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
             g.line((cx + s * 5.0, y0), tip, 2.6, body);
             g.fill_circle(tip.0, tip.1, 1.7, dark);
         }
+        BuddyKind::Santa => {
+            // brown gift sack slung over Santa's shoulder with a golden tie cord
+            let sx = cx + s * 6.8;
+            let sy = 19.6 - bob + p.wag * 0.4;
+            g.fill_rrect(Rect::new(sx - 4.0, sy - 2.0, 8.0, 8.2), 3.6, Color(0.55, 0.34, 0.18, 1.0));
+            g.line((sx - 2.6, sy - 1.2), (sx + 2.6, sy - 1.2), 1.0, Color(0.98, 0.78, 0.22, 1.0));
+        }
         _ => {}
     }
 
@@ -741,6 +782,13 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
     match kind {
         BuddyKind::Cat => {
             g.fill_rrect(Rect::new(cx - 3.2, 20.5 - bob, 6.4, 5.0), 2.5, Color(1.0, 1.0, 1.0, 0.55));
+        }
+        BuddyKind::Santa => {
+            // white coat trim + black belt with gold buckle
+            g.fill_rrect(Rect::new(cx - 1.2, 18.8 - bob, 2.4, 8.0), 0.6, Color(0.97, 0.96, 0.98, 1.0));
+            g.fill_rrect(Rect::new(cx - 6.2, 22.8 - bob, 12.4, 2.0), 0.6, dark);
+            g.fill_rrect(Rect::new(cx - 1.8, 22.5 - bob, 3.6, 2.6), 0.5, Color(0.98, 0.78, 0.22, 1.0));
+            g.fill_rrect(Rect::new(cx - 0.9, 23.1 - bob, 1.8, 1.4), 0.3, dark);
         }
         BuddyKind::Robot => {
             // three little equaliser bars on the chest, like the logo; they dance with the music
@@ -796,7 +844,7 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
             }
             g.fill_circle(cx, hy - 9.0, 1.5, ROBOT_BLUE);
         }
-        BuddyKind::Ronin | BuddyKind::Courier | BuddyKind::Necro => {}
+        BuddyKind::Santa | BuddyKind::Ronin | BuddyKind::Courier | BuddyKind::Necro => {}
     }
 
     // head
@@ -804,7 +852,25 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
         g.fill_rrect(Rect::new(cx - 8.0, hy - 6.4, 16.0, 13.0), 3.4, body);
         g.fill_rrect(Rect::new(cx - 6.4, hy - 4.6, 12.8, 9.0), 2.6, ROBOT_SCREEN);
     } else {
-        g.fill_circle(cx, hy, hr, body);
+        let head = match kind {
+            BuddyKind::Santa => Color(1.0, 0.82, 0.68, 1.0),
+            _ => body,
+        };
+        g.fill_circle(cx, hy, hr, head);
+    }
+    if kind == BuddyKind::Santa {
+        let snow = Color(0.97, 0.96, 0.98, 1.0);
+        // fluffy beard + mustache
+        g.fill_circle(cx, hy + 5.6, 5.6, snow);
+        g.fill_circle(cx - 3.6, hy + 4.4, 3.0, snow);
+        g.fill_circle(cx + 3.6, hy + 4.4, 3.0, snow);
+        // floppy Santa hat with white brim and bobbing pom-pom
+        let tip_x = cx + s * (8.5 + p.wag * 1.4);
+        let tip_y = hy - 4.2 - p.wag.abs() * 0.8;
+        g.fill_poly(&[(cx - 6.8, hy - 3.8), (cx + 6.8, hy - 3.8), (cx + s * 2.0, hy - 11.4)], body);
+        g.fill_poly(&[(cx + s * 1.2, hy - 11.0), (cx + s * 6.0, hy - 8.6), (tip_x, tip_y)], body);
+        g.fill_rrect(Rect::new(cx - 7.8, hy - 5.2, 15.6, 3.2), 1.6, snow);
+        g.fill_circle(tip_x, tip_y, 2.0, snow);
     }
 
     // face
@@ -838,7 +904,7 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
             }
         }
         // blush
-        if kind == BuddyKind::Cat {
+        if matches!(kind, BuddyKind::Cat | BuddyKind::Santa) {
             g.fill_circle(cx + sx * 5.4 + lx * 0.5, ey + 2.4, 1.5, Color(1.0, 0.5, 0.6, 0.45));
         }
     }
@@ -865,11 +931,31 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
         g.fill_poly(&[(bx, by), (bx - 4.2, by - 2.4), (bx - 4.2, by + 2.4)], pink);
         g.fill_poly(&[(bx, by), (bx + 4.2, by - 2.4), (bx + 4.2, by + 2.4)], pink);
         g.fill_circle(bx, by, 1.5, Color(1.0, 0.75, 0.85, 1.0));
+    } else if matches!(kind, BuddyKind::Santa) {
+        let snow = Color(0.97, 0.96, 0.98, 1.0);
+        g.fill_rrect(Rect::new(mx - 4.2, hy + 2.6 + ly * 0.3, 4.2, 2.0), 1.0, snow);
+        g.fill_rrect(Rect::new(mx, hy + 2.6 + ly * 0.3, 4.2, 2.0), 1.0, snow);
+        g.fill_circle(mx, hy + 2.2 + ly * 0.3, 1.2, Color(0.94, 0.42, 0.42, 1.0));
+        if p.open_mouth {
+            g.fill_circle(mx, my + 0.6, 1.3, ink);
+        }
     } else if p.open_mouth {
         g.fill_circle(mx, my, 1.4, ink);
     } else if p.eyes != Eyes::Closed || mode != Mode::Sleep {
         g.line((mx - 1.5, my - 0.3), (mx, my + 0.7), 0.8, ink);
         g.line((mx, my + 0.7), (mx + 1.5, my - 0.3), 0.8, ink);
+    }
+
+    // gentle snowfall around Santa (or any buddy during winter holiday week Dec 20-27)
+    if kind == BuddyKind::Santa || is_winter_week() {
+        for i in 0..10u32 {
+            let fi = i as f32;
+            let fx = cx - 28.0 + ((fi * 7.3 + (tick as f32 * 0.35 + fi * 1.9).sin() * 4.0).rem_euclid(56.0));
+            let fy = ((tick as f32 * (0.55 + (i % 3) as f32 * 0.18) + fi * 4.1).rem_euclid(BAR_H - 2.0)) + 1.0;
+            let r = if i % 3 == 0 { 1.35 } else { 0.9 };
+            let a = if i % 2 == 0 { 0.85 } else { 0.55 };
+            g.fill_circle(fx, fy, r, Color(0.94, 0.97, 1.0, a));
+        }
     }
 
     // little extras per mode
@@ -879,17 +965,44 @@ fn draw_sprite(g: &Gfx, kind: BuddyKind, p: &Pose, mode: Mode, tick: u32) {
             let c = Color(0.6, 0.65, 0.8, 0.9);
             g.text("z", Rect::new(cx + 7.0, 6.0 + up, 9.0, 9.0), &g.fonts.tiny, c, Align::Left);
             g.text("Z", Rect::new(cx + 11.0, 0.5, 10.0, 10.0), &g.fonts.tiny, c, Align::Left);
+            if kind == BuddyKind::Santa {
+                g.fill_circle(cx + p.look.0 * 0.7, hy + 2.2, 2.4, Color(1.0, 0.35, 0.30, 0.28));
+            }
         }
         Mode::Dance => {
-            let c = Color(0.95, 0.55, 0.95, 0.95);
+            if kind == BuddyKind::Santa {
+                // striped candy cane waving in Santa's hand
+                let sway = (tick as f32 * 0.35).sin() * 2.5;
+                let bx = cx + d * 10.0;
+                let by = 22.0 - bob;
+                g.line((bx, by), (bx + sway, by - 9.0), 2.0, Color(0.97, 0.96, 0.98, 1.0));
+                g.line((bx + sway * 0.3, by - 2.5), (bx + sway * 0.55, by - 5.0), 2.0, Color(0.90, 0.16, 0.18, 1.0));
+                g.fill_circle(bx + sway + d * 1.5, by - 9.0, 1.4, Color(0.90, 0.16, 0.18, 1.0));
+            }
+            let c = if kind == BuddyKind::Santa {
+                Color(1.0, 0.82, 0.28, 0.95)
+            } else {
+                Color(0.95, 0.55, 0.95, 0.95)
+            };
             let side = if (tick / 5) % 2 == 0 { 12.0 } else { -20.0 };
             g.text("\u{266A}", Rect::new(cx + side, 3.0, 12.0, 12.0), &g.fonts.small, c, Align::Left);
         }
-        Mode::Cheer => {
-            let c = Color(1.0, 0.82, 0.2, 0.95);
-            let a = if (tick / 4) % 2 == 0 { 0.0 } else { 3.0 };
-            g.text("\u{2726}", Rect::new(cx - 20.0, 2.0 + a, 10.0, 10.0), &g.fonts.tiny, c, Align::Left);
-            g.text("\u{2726}", Rect::new(cx + 12.0, 5.0 - a, 10.0, 10.0), &g.fonts.tiny, c, Align::Left);
+        Mode::Cheer | Mode::Hop => {
+            if kind == BuddyKind::Santa {
+                // tiny wrapped gift box with gold ribbon cross beside Santa
+                let gx = cx + d * 11.0 - 4.0;
+                let gy = 21.0 - (tick as f32 * 0.45).sin().abs() * 2.5;
+                g.fill_rrect(Rect::new(gx, gy, 8.0, 7.0), 1.0, Color(0.18, 0.65, 0.58, 1.0));
+                g.fill_rrect(Rect::new(gx + 3.2, gy, 1.6, 7.0), 0.3, Color(0.98, 0.78, 0.22, 1.0));
+                g.fill_rrect(Rect::new(gx, gy + 2.7, 8.0, 1.5), 0.3, Color(0.98, 0.78, 0.22, 1.0));
+                g.fill_circle(gx + 4.0, gy - 0.6, 1.3, Color(0.90, 0.16, 0.18, 1.0));
+            }
+            if mode == Mode::Cheer {
+                let c = Color(1.0, 0.82, 0.2, 0.95);
+                let a = if (tick / 4) % 2 == 0 { 0.0 } else { 3.0 };
+                g.text("\u{2726}", Rect::new(cx - 20.0, 2.0 + a, 10.0, 10.0), &g.fonts.tiny, c, Align::Left);
+                g.text("\u{2726}", Rect::new(cx + 12.0, 5.0 - a, 10.0, 10.0), &g.fonts.tiny, c, Align::Left);
+            }
         }
         _ => {}
     }
@@ -926,5 +1039,25 @@ pub fn draw_peek(g: &Gfx, kind: BuddyKind, cx: f32, base: f32, k: f32, t: f32) {
             g.fill_circle(cx, top + 10.6, 0.8, pink);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn santa_id_and_quotes() {
+        assert!(matches!(BuddyKind::from_id(9), Some(BuddyKind::Santa)));
+        assert!(BuddyKind::Santa.quote(0).is_some());
+    }
+
+    #[test]
+    fn winter_week_detection() {
+        assert!(is_winter_date(12, 20));
+        assert!(is_winter_date(12, 24));
+        assert!(is_winter_date(12, 27));
+        assert!(!is_winter_date(12, 10));
+        assert!(!is_winter_date(6, 24));
     }
 }

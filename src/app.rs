@@ -113,6 +113,7 @@ const T_STATS: usize = 18;
 const T_GAME: usize = 19;
 const T_WATER: usize = 20;
 const T_EYES: usize = 21;
+const T_WINTER: usize = 26;
 /// One-shot: hides the cycle page dots 2 s after the last scroll.
 const T_DOTS: usize = 22;
 /// One-shot, rare (3 to 8 minutes): the next buddy peek over the notch.
@@ -326,6 +327,7 @@ pub struct App {
     pub radio: radio::Handle,
     pub radios: Radios,
     pub brightness: Option<u32>,
+    pub winter_tick: u32,
     bri_asked: bool,
 
     // clipboard
@@ -517,6 +519,7 @@ impl App {
             radio: radio::start(hwnd.0 as isize),
             radios: Radios::default(),
             brightness: None,
+            winter_tick: 0,
             bri_asked: false,
             clips: Vec::new(),
             pins: store::load_pins(),
@@ -605,6 +608,9 @@ impl App {
         let (w, h) = a.target_size();
         a.sw = Spring::new(w);
         a.sh = Spring::new(h);
+        if crate::buddy::is_winter_week() {
+            a.set_timer(T_WINTER, 33);
+        }
         Ok(a)
     }
 
@@ -1104,6 +1110,12 @@ impl App {
                 }
             }
             T_STATS => self.on_stats_tick(),
+            T_WINTER => {
+                if self.bar_visible() && crate::buddy::is_winter_week() {
+                    self.winter_tick = self.winter_tick.wrapping_add(1);
+                    self.render_winter_sleigh();
+                }
+            }
             T_FSCHK => {
                 self.kill_timer(T_FSCHK);
                 self.on_foreground();
