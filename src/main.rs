@@ -7,6 +7,8 @@ mod bar;
 #[cfg(windows)]
 mod buddy;
 mod cal;
+#[cfg(windows)]
+mod filter;
 mod cast;
 mod game;
 mod games;
@@ -21,6 +23,8 @@ mod gfx;
 mod pop;
 #[cfg(windows)]
 mod media;
+#[cfg(windows)]
+mod mon;
 #[cfg(windows)]
 mod radio;
 mod store;

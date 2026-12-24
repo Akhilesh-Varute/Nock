@@ -13,7 +13,7 @@ use crate::gfx::*;
 use crate::sys;
 
 const POP_W: f32 = 300.0;
-const POP_MAX_H: f32 = 340.0;
+const POP_MAX_H: f32 = 620.0;
 const GAP: f32 = 4.0;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 pub const T_POPLEAVE: usize = 7;
@@ -54,10 +54,18 @@ fn spinner(g: &Gfx, cx: f32, cy: f32, phase: u32, c: Color) {
 
 #[derive(Clone, Copy)]
 enum PopAct {
-    Toggle(u8), // 0 = Wi-Fi, 1 = Bluetooth
+    Toggle(u8), // 0 = Wi-Fi, 1 = Bluetooth, 2 = Night Filter
+    ToggleTint,
+    TurnOffDisplays,
+    DetectMonitors,
+    ToggleLink,
+    CycleInput(usize),
     Mute,
     Vol(Rect),
-    Bri(Rect),
+    BriAll(Rect),
+    Bri(usize, Rect),
+    Contrast(usize, Rect),
+    FilterBri(Rect),
     Wifi(usize),
     Bt(usize),
     Link(&'static str),
@@ -79,6 +87,10 @@ pub struct Pop {
     hot: Option<usize>,
     tracking: bool,
     drag: Option<Rect>,
+    drag_bri_idx: Option<usize>,
+    drag_contrast_idx: Option<usize>,
+    drag_all: bool,
+    filter_drag: bool,
     h: f32,
 }
 
@@ -107,6 +119,10 @@ impl Pop {
             hot: None,
             tracking: false,
             drag: None,
+            drag_bri_idx: None,
+            drag_contrast_idx: None,
+            drag_all: false,
+            filter_drag: false,
             h: 100.0,
         })
     }
@@ -455,6 +471,10 @@ impl App {
         let devices = self.radio.devices.lock().unwrap().clone();
         let (vol, muted) = (self.volume, self.muted);
         let bri = self.brightness;
+        let all_bri = self.all_brightness.or(self.brightness).unwrap_or(50);
+        let displays = self.displays.clone();
+        let filter_active = self.filter_active;
+        let filter_pct = self.filter_pct;
         let accent = self.accent;
         let binfo = sys::battery_info();
         let (year, month, day, wday, hh, mm, ..) = sys::local_time();
@@ -794,30 +814,247 @@ impl App {
             }
             BarAct::Brightness => {
                 ops.push(title("Display", y));
-                y += 40.0;
-                let sr = Rect::new(20.0, y, w - 40.0, 24.0);
-                let frac = bri.map(|b| b as f32 / 100.0).unwrap_or(0.5);
-                let ok = true;
+                let linked = self.cfg.link_sliders;
+                let show_link = displays.len() > 1;
+                let hy = y;
                 ops.push(Box::new(move |g, h, hot| {
-                    let track = Rect::new(sr.x, sr.cy() - 3.0, sr.w, 6.0);
-                    g.fill_rrect(track, 3.0, th.hover);
-                    let fw = (sr.w * frac.clamp(0.0, 1.0)).max(0.0);
-                    if ok {
+                    // Rightmost: clean power / sleep displays icon button (like Win10_BrightnessSlider)
+                    let pr = Rect::new(w - 42.0, hy - 1.0, 26.0, 26.0);
+                    let pi = h.len();
+                    let phot = hot == Some(pi);
+                    if phot {
+                        g.fill_rrect(pr, 6.0, Color(0.92, 0.32, 0.30, 0.22));
+                    }
+                    g.icon(
+                        '\u{E7E8}',
+                        pr,
+                        &g.fonts.icon14,
+                        if phot { Color::white(1.0) } else { th.t2 },
+                    );
+                    h.push((pr, PopAct::TurnOffDisplays));
+
+                    // Beside it: sleek horizontal chain-link icon button (only when 2+ displays)
+                    if show_link {
+                        let lr = Rect::new(w - 72.0, hy - 1.0, 26.0, 26.0);
+                        let li = h.len();
+                        let lhot = hot == Some(li);
+                        if linked {
+                            g.fill_rrect(lr, 6.0, accent.fade(if lhot { 0.30 } else { 0.20 }));
+                            g.stroke_rrect(lr, 6.0, accent.fade(0.65), 1.0);
+                        } else if lhot {
+                            g.fill_rrect(lr, 6.0, th.hover);
+                        }
+                        let col = if linked {
+                            accent
+                        } else if lhot {
+                            th.t1
+                        } else {
+                            th.t2
+                        };
+                        let (cx, cy) = (lr.cx(), lr.cy());
+                        g.stroke_rrect(Rect::new(cx - 7.5, cy - 3.0, 7.0, 6.0), 3.0, col, 1.5);
+                        g.stroke_rrect(Rect::new(cx + 0.5, cy - 3.0, 7.0, 6.0), 3.0, col, 1.5);
+                        if linked {
+                            g.line((cx - 2.6, cy), (cx + 2.6, cy), 1.6, col);
+                        } else {
+                            g.line((cx - 3.0, cy + 4.5), (cx + 3.0, cy - 4.5), 1.3, col.fade(0.75));
+                        }
+                        h.push((lr, PopAct::ToggleLink));
+                    }
+                }));
+                y += 34.0;
+                if displays.len() > 1 {
+                    ops.push(Box::new(move |g, _h, _| {
+                        g.text(
+                            &format!("All Screens ({}%)", all_bri),
+                            Rect::new(20.0, y, w - 40.0, 18.0),
+                            &g.fonts.small,
+                            th.t1,
+                            Align::Left,
+                        );
+                    }));
+                    y += 20.0;
+                    let sr = Rect::new(20.0, y, w - 40.0, 24.0);
+                    let frac = all_bri as f32 / 100.0;
+                    ops.push(Box::new(move |g, h, hot| {
+                        let track = Rect::new(sr.x, sr.cy() - 3.0, sr.w, 6.0);
+                        g.fill_rrect(track, 3.0, th.hover);
+                        let fw = (sr.w * frac.clamp(0.0, 1.0)).max(0.0);
                         if fw > 0.5 {
                             g.fill_rrect(Rect::new(sr.x, track.y, fw, 6.0), 3.0, accent);
                         }
                         let idx = h.len();
                         g.fill_circle(sr.x + fw, sr.cy(), if hot == Some(idx) { 8.0 } else { 7.0 }, Color::white(1.0));
-                        h.push((Rect::new(sr.x - 8.0, sr.y, sr.w + 16.0, sr.h), PopAct::Bri(sr)));
+                        h.push((Rect::new(sr.x - 8.0, sr.y, sr.w + 16.0, sr.h), PopAct::BriAll(sr)));
+                    }));
+                    y += 32.0;
+
+                    for (i, d) in displays.iter().enumerate() {
+                        let disp_name = d.name.clone();
+                        let b_val = d.brightness;
+                        let inp_label = d.input_code.map(crate::mon::input_label);
+                        ops.push(Box::new(move |g, h, hot| {
+                            let label_w = if inp_label.is_some() { w - 110.0 } else { w - 40.0 };
+                            g.text(
+                                &format!("{} ({}%)", disp_name, b_val),
+                                Rect::new(20.0, y, label_w, 18.0),
+                                &g.fonts.small,
+                                th.t2,
+                                Align::Left,
+                            );
+                            if let Some(lbl) = inp_label {
+                                let br = Rect::new(w - 86.0, y - 1.0, 66.0, 18.0);
+                                let idx = h.len();
+                                g.fill_rrect(br, 4.0, if hot == Some(idx) { accent } else { th.hover });
+                                g.text(
+                                    lbl,
+                                    br,
+                                    &g.fonts.small,
+                                    if hot == Some(idx) { Color::white(1.0) } else { th.t1 },
+                                    Align::Center,
+                                );
+                                h.push((br, PopAct::CycleInput(i)));
+                            }
+                        }));
+                        y += 20.0;
+                        let sr = Rect::new(20.0, y, w - 40.0, 24.0);
+                        let frac = b_val as f32 / 100.0;
+                        ops.push(Box::new(move |g, h, hot| {
+                            let track = Rect::new(sr.x, sr.cy() - 3.0, sr.w, 6.0);
+                            g.fill_rrect(track, 3.0, th.hover);
+                            let fw = (sr.w * frac.clamp(0.0, 1.0)).max(0.0);
+                            if fw > 0.5 {
+                                g.fill_rrect(Rect::new(sr.x, track.y, fw, 6.0), 3.0, accent);
+                            }
+                            let idx = h.len();
+                            g.fill_circle(sr.x + fw, sr.cy(), if hot == Some(idx) { 8.0 } else { 7.0 }, Color::white(1.0));
+                            h.push((Rect::new(sr.x - 8.0, sr.y, sr.w + 16.0, sr.h), PopAct::Bri(i, sr)));
+                        }));
+                        y += 30.0;
+
+                        if let Some(c_val) = d.contrast {
+                            ops.push(Box::new(move |g, _h, _| {
+                                g.text(
+                                    &format!("Contrast ({}%)", c_val),
+                                    Rect::new(20.0, y, w - 40.0, 16.0),
+                                    &g.fonts.small,
+                                    th.t2,
+                                    Align::Left,
+                                );
+                            }));
+                            y += 18.0;
+                            let cr = Rect::new(20.0, y, w - 40.0, 22.0);
+                            let cfrac = c_val as f32 / 100.0;
+                            ops.push(Box::new(move |g, h, hot| {
+                                let track = Rect::new(cr.x, cr.cy() - 2.5, cr.w, 5.0);
+                                g.fill_rrect(track, 2.5, th.hover);
+                                let fw = (cr.w * cfrac.clamp(0.0, 1.0)).max(0.0);
+                                if fw > 0.5 {
+                                    g.fill_rrect(Rect::new(cr.x, track.y, fw, 5.0), 2.5, Color(0.55, 0.72, 0.98, 1.0));
+                                }
+                                let idx = h.len();
+                                g.fill_circle(cr.x + fw, cr.cy(), if hot == Some(idx) { 7.5 } else { 6.5 }, Color::white(1.0));
+                                h.push((Rect::new(cr.x - 8.0, cr.y, cr.w + 16.0, cr.h), PopAct::Contrast(i, cr)));
+                            }));
+                            y += 28.0;
+                        }
                     }
+                    y += 4.0;
+                } else {
+                    let sr = Rect::new(20.0, y, w - 40.0, 24.0);
+                    let frac = bri.map(|b| b as f32 / 100.0).unwrap_or(0.5);
+                    let ok = true;
+                    ops.push(Box::new(move |g, h, hot| {
+                        let track = Rect::new(sr.x, sr.cy() - 3.0, sr.w, 6.0);
+                        g.fill_rrect(track, 3.0, th.hover);
+                        let fw = (sr.w * frac.clamp(0.0, 1.0)).max(0.0);
+                        if ok {
+                            if fw > 0.5 {
+                                g.fill_rrect(Rect::new(sr.x, track.y, fw, 6.0), 3.0, accent);
+                            }
+                            let idx = h.len();
+                            g.fill_circle(sr.x + fw, sr.cy(), if hot == Some(idx) { 8.0 } else { 7.0 }, Color::white(1.0));
+                            h.push((Rect::new(sr.x - 8.0, sr.y, sr.w + 16.0, sr.h), PopAct::Bri(0, sr)));
+                        }
+                    }));
+                    y += 36.0;
+                    let display_title = displays.first().map(|d| d.name.as_str()).unwrap_or("Brightness");
+                    let t = match bri {
+                        Some(b) => format!("{} {}%", display_title, b),
+                        None => "Drag to set brightness".to_string(),
+                    };
+                    ops.push(note(t, y - 4.0, th.t2));
+                    y += 22.0;
+                }
+
+                ops.push(line(y));
+                y += 12.0;
+                ops.push(Box::new(move |g, _h, _| {
+                    g.text(
+                        "Night Dimmer",
+                        Rect::new(20.0, y, w - 80.0, 24.0),
+                        &g.fonts.body,
+                        th.t1,
+                        Align::Left,
+                    );
                 }));
-                y += 36.0;
-                let t = match bri {
-                    Some(b) => format!("Brightness {}%", b),
-                    None => "Drag to set brightness".to_string(),
-                };
-                ops.push(note(t, y - 4.0, th.t2));
-                y += 22.0;
+                ops.push(switch(filter_active, 2, y));
+                y += 28.0;
+
+                if filter_active {
+                    let sr = Rect::new(20.0, y, w - 40.0, 24.0);
+                    let frac = (filter_pct as f32 / 70.0).clamp(0.0, 1.0);
+                    ops.push(Box::new(move |g, h, hot| {
+                        let track = Rect::new(sr.x, sr.cy() - 3.0, sr.w, 6.0);
+                        g.fill_rrect(track, 3.0, th.hover);
+                        let fw = (sr.w * frac).max(0.0);
+                        if fw > 0.5 {
+                            g.fill_rrect(Rect::new(sr.x, track.y, fw, 6.0), 3.0, accent);
+                        }
+                        let idx = h.len();
+                        g.fill_circle(sr.x + fw, sr.cy(), if hot == Some(idx) { 8.0 } else { 7.0 }, Color::white(1.0));
+                        h.push((Rect::new(sr.x - 8.0, sr.y, sr.w + 16.0, sr.h), PopAct::FilterBri(sr)));
+                    }));
+                    y += 32.0;
+                    ops.push(note(format!("Darkness {}%", filter_pct), y - 4.0, th.t2));
+                    y += 24.0;
+                    let is_amber = self.cfg.filter_amber;
+                    ops.push(Box::new(move |g, h, hot| {
+                        let r = Rect::new(20.0, y, w - 40.0, 24.0);
+                        let idx = h.len();
+                        if hot == Some(idx) {
+                            g.fill_rrect(r, 6.0, th.hover);
+                        }
+                        g.text(
+                            if is_amber { "Tint: Warm Amber (Night)" } else { "Tint: Neutral Dark" },
+                            Rect::new(28.0, y + 2.0, w - 56.0, 20.0),
+                            &g.fonts.small,
+                            if is_amber { Color(0.95, 0.65, 0.25, 1.0) } else { th.t2 },
+                            Align::Left,
+                        );
+                        h.push((r, PopAct::ToggleTint));
+                    }));
+                    y += 28.0;
+                }
+
+                ops.push(line(y));
+                y += 10.0;
+                ops.push(Box::new(move |g, h, hot| {
+                    let r = Rect::new(20.0, y, w - 40.0, 26.0);
+                    let idx = h.len();
+                    if hot == Some(idx) {
+                        g.fill_rrect(r, 6.0, th.hover);
+                    }
+                    g.text(
+                        "↻  Detect monitors",
+                        Rect::new(20.0, y + 3.0, w - 40.0, 20.0),
+                        &g.fonts.small,
+                        th.t2,
+                        Align::Center,
+                    );
+                    h.push((r, PopAct::DetectMonitors));
+                }));
+                y += 30.0;
             }
             BarAct::Battery => {
                 ops.push(title("Battery", y));
@@ -1004,10 +1241,34 @@ impl App {
                 }
                 if let Some(r) = vol_drag {
                     if self.pop_kind() == Some(BarAct::Brightness) {
-                        let v = ((x - r.x) / r.w).clamp(0.0, 1.0);
-                        let pct = (v * 100.0).round() as u32;
-                        self.brightness = Some(pct);
-                        sys::brightness_set(pct); // coalesced, so cheap to call per move
+                        let is_filter = self.pop.as_ref().map(|p| p.filter_drag).unwrap_or(false);
+                        let is_all = self.pop.as_ref().map(|p| p.drag_all).unwrap_or(false);
+                        let con_idx = self.pop.as_ref().and_then(|p| p.drag_contrast_idx);
+                        if is_filter {
+                            let v = ((x - r.x) / r.w).clamp(0.0, 1.0);
+                            let pct = (v * 70.0).round() as u32;
+                            self.filter_pct = pct;
+                            if self.filter_active {
+                                crate::filter::set_filter(true, pct);
+                            }
+                            if self.cfg.remember_bri {
+                                self.cfg.saved_filter_pct = pct as u8;
+                                crate::store::save_config(&self.cfg);
+                            }
+                        } else if is_all {
+                            let v = ((x - r.x) / r.w).clamp(0.0, 1.0);
+                            let pct = (v * 100.0).round() as u32;
+                            self.set_all_bri(pct);
+                        } else if let Some(cidx) = con_idx {
+                            let v = ((x - r.x) / r.w).clamp(0.0, 1.0);
+                            let pct = (v * 100.0).round() as u32;
+                            self.set_display_contrast(cidx, pct);
+                        } else {
+                            let v = ((x - r.x) / r.w).clamp(0.0, 1.0);
+                            let pct = (v * 100.0).round() as u32;
+                            let idx = self.pop.as_ref().and_then(|p| p.drag_bri_idx).unwrap_or(0);
+                            self.set_display_bri(idx, pct);
+                        }
                     } else {
                         self.set_vol_from(r, x);
                     }
@@ -1035,18 +1296,86 @@ impl App {
                     .pop
                     .as_ref()
                     .and_then(|p| p.hits.iter().find(|(r, _)| r.contains(x, y)).map(|h| h.1));
-                if let Some(PopAct::Vol(r)) | Some(PopAct::Bri(r)) = act {
+                if let Some(PopAct::Vol(r)) = act {
                     if let Some(p) = self.pop.as_mut() {
                         p.drag = Some(r);
+                        p.drag_bri_idx = None;
+                        p.drag_contrast_idx = None;
+                        p.drag_all = false;
+                        p.filter_drag = false;
                     }
                     unsafe {
                         SetCapture(hwnd);
                     }
-                    if matches!(act, Some(PopAct::Bri(_))) {
-                        let v = ((x - r.x) / r.w).clamp(0.0, 1.0);
-                        self.brightness = Some((v * 100.0).round() as u32);
-                    } else {
-                        self.set_vol_from(r, x);
+                    self.set_vol_from(r, x);
+                    self.render_pop();
+                } else if let Some(PopAct::BriAll(r)) = act {
+                    if let Some(p) = self.pop.as_mut() {
+                        p.drag = Some(r);
+                        p.drag_bri_idx = None;
+                        p.drag_contrast_idx = None;
+                        p.drag_all = true;
+                        p.filter_drag = false;
+                    }
+                    unsafe {
+                        SetCapture(hwnd);
+                    }
+                    self.begin_bri_drag();
+                    let v = ((x - r.x) / r.w).clamp(0.0, 1.0);
+                    let pct = (v * 100.0).round() as u32;
+                    self.set_all_bri(pct);
+                    self.render_pop();
+                } else if let Some(PopAct::Bri(idx, r)) = act {
+                    if let Some(p) = self.pop.as_mut() {
+                        p.drag = Some(r);
+                        p.drag_bri_idx = Some(idx);
+                        p.drag_contrast_idx = None;
+                        p.drag_all = false;
+                        p.filter_drag = false;
+                    }
+                    unsafe {
+                        SetCapture(hwnd);
+                    }
+                    self.begin_bri_drag();
+                    let v = ((x - r.x) / r.w).clamp(0.0, 1.0);
+                    let pct = (v * 100.0).round() as u32;
+                    self.set_display_bri(idx, pct);
+                    self.render_pop();
+                } else if let Some(PopAct::Contrast(idx, r)) = act {
+                    if let Some(p) = self.pop.as_mut() {
+                        p.drag = Some(r);
+                        p.drag_bri_idx = None;
+                        p.drag_contrast_idx = Some(idx);
+                        p.drag_all = false;
+                        p.filter_drag = false;
+                    }
+                    unsafe {
+                        SetCapture(hwnd);
+                    }
+                    let v = ((x - r.x) / r.w).clamp(0.0, 1.0);
+                    let pct = (v * 100.0).round() as u32;
+                    self.set_display_contrast(idx, pct);
+                    self.render_pop();
+                } else if let Some(PopAct::FilterBri(r)) = act {
+                    if let Some(p) = self.pop.as_mut() {
+                        p.drag = Some(r);
+                        p.drag_bri_idx = None;
+                        p.drag_contrast_idx = None;
+                        p.drag_all = false;
+                        p.filter_drag = true;
+                    }
+                    unsafe {
+                        SetCapture(hwnd);
+                    }
+                    let v = ((x - r.x) / r.w).clamp(0.0, 1.0);
+                    let pct = (v * 70.0).round() as u32;
+                    self.filter_pct = pct;
+                    if self.filter_active {
+                        crate::filter::set_filter(true, pct);
+                    }
+                    if self.cfg.remember_bri {
+                        self.cfg.saved_filter_pct = pct as u8;
+                        crate::store::save_config(&self.cfg);
                     }
                     self.render_pop();
                 }
@@ -1055,16 +1384,38 @@ impl App {
             WM_LBUTTONUP => {
                 let dragging = self.pop.as_ref().map(|p| p.drag.is_some()).unwrap_or(false);
                 if dragging {
+                    let bri_idx = self.pop.as_ref().and_then(|p| p.drag_bri_idx);
+                    let con_idx = self.pop.as_ref().and_then(|p| p.drag_contrast_idx);
+                    let is_all = self.pop.as_ref().map(|p| p.drag_all).unwrap_or(false);
                     if let Some(p) = self.pop.as_mut() {
                         p.drag = None;
+                        p.drag_bri_idx = None;
+                        p.drag_contrast_idx = None;
+                        p.drag_all = false;
+                        p.filter_drag = false;
                     }
                     unsafe {
                         let _ = ReleaseCapture();
                     }
                     if self.pop_kind() == Some(BarAct::Brightness) {
-                        if let Some(b) = self.brightness {
-                            sys::brightness_set(b); // slow call, so only on release
+                        if is_all {
+                            // Values were already sent per-display (preserving relative offsets)
+                        } else if let Some(cidx) = con_idx {
+                            if let Some(d) = self.displays.get(cidx) {
+                                if let (Some(ext_idx), Some(c)) = (d.external_idx, d.contrast) {
+                                    sys::contrast_set_external(ext_idx, c);
+                                }
+                            }
+                        } else if let Some(idx) = bri_idx {
+                            if let Some(d) = self.displays.get(idx) {
+                                if d.is_internal {
+                                    sys::brightness_set_internal(d.brightness);
+                                } else if let Some(ext_idx) = d.external_idx {
+                                    sys::brightness_set_external(ext_idx, d.brightness);
+                                }
+                            }
                         }
+                        self.end_bri_drag();
                     }
                     self.render_bar();
                     return LRESULT(0);
@@ -1074,6 +1425,28 @@ impl App {
                     .as_ref()
                     .and_then(|p| p.hits.iter().find(|(r, _)| r.contains(x, y)).map(|h| h.1));
                 match act {
+                    Some(PopAct::Toggle(2)) => {
+                        self.filter_active = !self.filter_active;
+                        crate::filter::set_filter(self.filter_active, self.filter_pct);
+                        self.render_pop();
+                    }
+                    Some(PopAct::ToggleTint) => {
+                        self.toggle_filter_amber();
+                        self.render_pop();
+                    }
+                    Some(PopAct::TurnOffDisplays) => {
+                        self.close_pop();
+                        sys::turn_off_screens();
+                    }
+                    Some(PopAct::DetectMonitors) => {
+                        self.detect_monitors();
+                    }
+                    Some(PopAct::ToggleLink) => {
+                        self.toggle_link_sliders();
+                    }
+                    Some(PopAct::CycleInput(idx)) => {
+                        self.cycle_display_input(idx);
+                    }
                     Some(PopAct::Toggle(i)) => {
                         self.do_act(Act::Quick(i), 0.0);
                         self.render_pop();
@@ -1197,6 +1570,64 @@ impl App {
                 if self.pw.is_some() {
                     self.end_pw(false);
                     self.render_pop();
+                }
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wp.0 >> 16) & 0xffff) as u16 as i16 as i32;
+                let is_shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
+                let step = if is_shift { 1 } else { self.cfg.bri_step as i32 };
+                let change = if delta > 0 { step } else { -step };
+                if self.pop_kind() == Some(BarAct::Brightness) {
+                    let mut handled = false;
+                    if let Some(p) = self.pop.as_ref() {
+                        if let Some((_, act)) = p.hits.iter().find(|(r, _)| r.contains(x, y)) {
+                            match *act {
+                                PopAct::Bri(idx, _) => {
+                                    if let Some(d) = self.displays.get(idx) {
+                                        let next = (d.brightness as i32 + change).clamp(0, 100) as u32;
+                                        self.set_display_bri(idx, next);
+                                        handled = true;
+                                    }
+                                }
+                                PopAct::Contrast(idx, _) => {
+                                    if let Some(d) = self.displays.get(idx) {
+                                        if let Some(c) = d.contrast {
+                                            let next = (c as i32 + change).clamp(0, 100) as u32;
+                                            self.set_display_contrast(idx, next);
+                                            handled = true;
+                                        }
+                                    }
+                                }
+                                PopAct::FilterBri(_) => {
+                                    let next = (self.filter_pct as i32 + change).clamp(0, 70) as u32;
+                                    self.filter_pct = next;
+                                    if self.filter_active {
+                                        crate::filter::set_filter(true, next);
+                                    }
+                                    if self.cfg.remember_bri {
+                                        self.cfg.saved_filter_pct = next as u8;
+                                        crate::store::save_config(&self.cfg);
+                                    }
+                                    handled = true;
+                                }
+                                PopAct::BriAll(_) => {
+                                    let cur = self.all_brightness.or(self.brightness).unwrap_or(50) as i32;
+                                    let next = (cur + change).clamp(0, 100) as u32;
+                                    self.set_all_bri(next);
+                                    handled = true;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    if !handled {
+                        let cur = self.all_brightness.or(self.brightness).unwrap_or(50) as i32;
+                        let next = (cur + change).clamp(0, 100) as u32;
+                        self.set_all_bri(next);
+                    }
+                    self.render_pop();
+                    self.render_bar();
                 }
                 LRESULT(0)
             }
